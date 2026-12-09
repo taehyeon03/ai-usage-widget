@@ -1015,7 +1015,7 @@ function renderGauge(
   const [nx, ny] = gaugePoint(cx, cy, r - 12, needleAngle);
 
   const svg = `
-    <svg class="gauge__dial" viewBox="0 0 120 104" role="img" aria-label="${escapeHtml(label)} ${Math.round(display)}%">
+    <svg class="gauge__dial" viewBox="0 0 120 117" role="img" aria-label="${escapeHtml(label)} ${Math.round(display)}%">
       ${zones}
       <path class="gauge__track" d="${gaugeArc(cx, cy, r, 0, 100)}"/>
       <path class="gauge__value" d="${gaugeArc(cx, cy, r, 0, used)}" style="stroke: ${color}"/>
@@ -1025,6 +1025,7 @@ function renderGauge(
       <circle class="gauge__hub" cx="${cx}" cy="${cy}" r="3.5"/>
       <text class="gauge__value-text" x="${cx}" y="${cy + 26}" style="fill: ${color}">${Math.round(display)}<tspan dx="1">%</tspan></text>
       <text class="gauge__label-text" x="${cx}" y="${cy + 40}">${escapeHtml(label)}</text>
+      <text class="gauge__reset-text" x="${cx}" y="${cy + 55}">↻ ${escapeHtml(formatResetShort(reset, resetAt, text.locale, isLong))}</text>
     </svg>
   `;
 
@@ -1033,7 +1034,7 @@ function renderGauge(
       ${svg}
       <div class="gauge__info">
         ${renderPaceLine(pace, used, text, isLong)}
-        <span class="gauge__reset">${escapeHtml(text.resetsIn.replace("{when}", formatResetText(reset, text.locale, isLong)))}</span>
+        ${resetAt ? `<span class="gauge__reset">${escapeHtml(text.resetsIn.replace("{when}", formatRelative(resetAt, text.locale)))}</span>` : ""}
       </div>
     </div>
   `;
@@ -1473,6 +1474,19 @@ function formatRelative(target: Date, locale: Locale, now = new Date()): string 
     return formatter.format(diffHours, "hour");
   }
   return formatter.format(Math.round(diffHours / 24), "day");
+}
+
+// Absolute reset moment, short enough to sit inside the dial.
+function formatResetShort(raw: string, date: Date | null, locale: Locale, isLong: boolean): string {
+  if (!date) {
+    return formatResetText(raw, locale, isLong);
+  }
+  const intl = localeForIntl(locale);
+  const time = date.toLocaleTimeString(intl, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return isLong || !sameDay
+    ? `${date.toLocaleDateString(intl, { month: "numeric", day: "numeric", weekday: "short" })} ${time}`
+    : time;
 }
 
 function formatParsedReset(date: Date, locale: Locale, isLong: boolean): string {

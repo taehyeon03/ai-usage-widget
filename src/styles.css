@@ -1539,8 +1539,8 @@ body {
 }
 
 .gauge__dial {
-  /* viewBox is 120x104, so width = available height * 1.15 */
-  width: min(100%, 230px, calc((100cqh - var(--info-h)) * 1.15));
+  /* viewBox is 120x117, so width = available height * 1.025 */
+  width: min(100%, 230px, calc((100cqh - var(--info-h)) * 1.025));
   max-width: none;
   min-width: 0;
   flex: 0 0 auto;
@@ -1611,4 +1611,13 @@ body {
   .window-actions {
     gap: 3px;
   }
+}
+
+/* Reset moment lives inside the dial so it never disappears on small windows. */
+.gauge__reset-text {
+  fill: #c3cad6;
+  font-size: 10px;
+  font-weight: 700;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
 }
