@@ -1458,3 +1458,157 @@ body {
 .gauge__reset {
   font-size: 12px;
 }
+
+/* ---- Responsive: everything scales down with the window ---- */
+.widget__body {
+  container: body / size;
+}
+
+.provider-list {
+  height: 100%;
+  margin-top: 0;
+  padding-top: clamp(4px, 2.5cqh, 10px);
+  gap: clamp(4px, 2cqmin, 8px);
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+/* Short and wide: keep cards side by side instead of stacking. */
+@container body (max-height: 300px) {
+  .provider-list {
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+.provider {
+  container: card / size;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: clamp(2px, 2cqh, 10px);
+  min-height: 0;
+  padding: clamp(5px, 2.5cqh, 12px) clamp(6px, 2.5cqw, 14px);
+  overflow: hidden;
+}
+
+.provider__top {
+  min-width: 0;
+}
+
+@container card (max-width: 250px) {
+  .provider__top .provider__email {
+    display: none;
+  }
+}
+
+@container card (max-width: 150px) {
+  .provider__top .provider__plan {
+    display: none;
+  }
+}
+
+@container card (max-height: 150px) {
+  .provider__top .provider__name {
+    font-size: 13px;
+  }
+}
+
+.gauges {
+  container: gauges / size;
+  align-self: stretch;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-around;
+  gap: clamp(2px, 3cqw, 16px);
+  min-height: 0;
+  height: 100%;
+  --info-h: 66px;
+}
+
+.gauge {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  max-width: 320px;
+  min-width: 0;
+  height: 100%;
+}
+
+.gauge__dial {
+  /* viewBox is 120x104, so width = available height * 1.15 */
+  width: min(100%, 230px, calc((100cqh - var(--info-h)) * 1.15));
+  max-width: none;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.gauge__info {
+  width: 100%;
+}
+
+.gauge__info {
+  margin-top: 0;
+}
+
+.gauge__info span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The pace warning is the important line: wrap it (two lines max) instead of cutting it. */
+.gauge__info .gauge__pace {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+@container gauges (max-height: 200px) {
+  .gauge { --info-h: 46px; }
+  .gauge__rate { display: none; }
+}
+
+@container gauges (max-height: 140px) {
+  .gauge { --info-h: 30px; }
+  .gauge__reset { display: none; }
+  .gauge__pace { font-size: 11px; }
+}
+
+@container gauges (max-height: 95px) {
+  .gauge { --info-h: 0px; }
+  .gauge__info { display: none; }
+}
+
+@container gauges (max-width: 300px) {
+  .gauge__pace { font-size: 11px; }
+  .gauge__rate,
+  .gauge__reset { font-size: 10.5px; }
+}
+
+/* Window-level: the widget window is the viewport. */
+@media (max-height: 230px) {
+  .widget {
+    padding: 6px 8px 8px;
+  }
+
+  .widget__footer {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .widget__title small {
+    display: none;
+  }
+
+  .window-actions {
+    gap: 3px;
+  }
+}

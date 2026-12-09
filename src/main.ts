@@ -291,7 +291,7 @@ function clampHeight(value: number): number {
 }
 
 function minWindowWidth(): number {
-  return (visualMode === "linux-fallback" ? 480 : MIN_WINDOW_WIDTH) * zoomLevel;
+  return (visualMode === "linux-fallback" ? 300 : MIN_WINDOW_WIDTH) * zoomLevel;
 }
 
 function minWindowHeight(): number {
