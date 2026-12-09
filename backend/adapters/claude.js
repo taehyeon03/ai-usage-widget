@@ -2,16 +2,32 @@ import { runClaudeUsagePty } from "../claudePty.js";
 import { classifyCliFailure } from "../cliFailure.js";
 import { parseClaudeUsage } from "../parser.js";
 import { readyProvider, stateFromFailureKind, unavailableProvider } from "../providerState.js";
+import { readClaudeAccount } from "../accounts.js";
 
 export async function getClaudeUsage(options = {}) {
+  const account = readClaudeAccount();
+  const withAccount = (value) => ({
+    ...value,
+    ...(account ? { account: { email: account.email, plan: account.plan } } : {}),
+    ...(value.state === "auth_required" ? { login_command: "claude auth login" } : {})
+  });
+
+  // A credentials file with no tokens means the CLI was logged out. Running the
+  // TUI would only show "API Usage Billing" and time out on /usage.
+  if (account && account.logged_in === false) {
+    return withAccount(unavailableProvider("claude", "auth_required", {
+      status: "Claude Code CLI logged out; run: claude auth login"
+    }));
+  }
+
   const result = await runClaudeUsagePty({ timeoutMs: 30_000, cwd: options.cwd });
 
   if (!result.ok) {
-    return summarizeClaudeFailure(result.stderr, result.debugLogPath);
+    return withAccount(summarizeClaudeFailure(result.stderr, result.debugLogPath));
   }
 
   const usage = parseClaudeUsage(result.stdout);
-  return usage ? readyProvider("claude", usage) : summarizeClaudeFailure(result.stdout, result.debugLogPath);
+  return withAccount(usage ? readyProvider("claude", usage) : summarizeClaudeFailure(result.stdout, result.debugLogPath));
 }
 
 function summarizeClaudeFailure(message = "", logPath = "") {
@@ -27,6 +43,14 @@ function summarizeClaudeFailure(message = "", logPath = "") {
   if (classified.kind !== "unavailable") {
     return unavailableProvider("claude", stateFromFailureKind(classified.kind), {
       status: classified.status,
+      detail: normalized,
+      logPath
+    });
+  }
+
+  if (/API\s*Usage\s*Billing/i.test(normalized)) {
+    return unavailableProvider("claude", "auth_required", {
+      status: "Claude Code CLI is using an API key, not a subscription login; run: claude auth login",
       detail: normalized,
       logPath
     });

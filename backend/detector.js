@@ -9,10 +9,11 @@ import {
   isWindowsNpmShimPath,
   resolveWindowsClaudeExecutable
 } from "./platform.js";
+import { discoverCodexAccounts } from "./accounts.js";
 
-// Keep the two Codex identities as separate widget rows. Both rows use the
-// same executable, but each is evaluated with its own CODEX_HOME.
-const PROVIDERS = ["codex-account1", "codex-account2", "claude", "gemini"];
+// Codex rows are discovered from ~/.codex* login directories (one row per
+// ChatGPT account); the other CLIs have a single row each.
+const OTHER_PROVIDERS = ["claude", "gemini"];
 const DETECTION_CACHE_TTL_MS = 5 * 60_000;
 
 let cachedProviders = null;
@@ -50,8 +51,11 @@ async function detectProvidersUncached() {
   const lookup = getLookupCommand();
   const env = augmentPath({ ...process.env });
 
-  for (const provider of PROVIDERS) {
-    const executable = provider.startsWith("codex-account") ? "codex" : provider;
+  const codexAccounts = discoverCodexAccounts().map((account) => account.provider);
+  const providers = [...(codexAccounts.length > 0 ? codexAccounts : ["codex"]), ...OTHER_PROVIDERS];
+
+  for (const provider of providers) {
+    const executable = provider.startsWith("codex") ? "codex" : provider;
     const result = await execFileWithTimeout(lookup.command, [...lookup.args, executable], {
       timeoutMs: 3000,
       env 

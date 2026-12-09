@@ -1226,6 +1226,153 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// ---- Start on login ------------------------------------------------------
+// Linux: XDG autostart entry (~/.config/autostart). Windows: HKCU Run key.
+// macOS: a LaunchAgent plist. No extra crates needed.
+
+const AUTOSTART_NAME: &str = "ai-usage-widget";
+
+#[derive(serde::Serialize)]
+struct AutostartStatus {
+    supported: bool,
+    enabled: bool,
+}
+
+#[tauri::command]
+fn get_autostart() -> Result<AutostartStatus, String> {
+    autostart_status()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<AutostartStatus, String> {
+    write_autostart(enabled)?;
+    autostart_status()
+}
+
+fn autostart_launch_command() -> Result<String, String> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        // The local launcher sets GDK/WebKit variables the widget needs on Wayland.
+        let launcher = Path::new("/usr/local/bin/ai-usage-widget-launcher");
+        if launcher.exists() {
+            return Ok(launcher.to_string_lossy().into_owned());
+        }
+    }
+    env::current_exe()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|error| format!("Unable to resolve executable: {error}"))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_autostart_path() -> Result<PathBuf, String> {
+    let base = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .ok_or_else(|| "HOME is not set".to_string())?;
+    Ok(base.join("autostart").join(format!("{AUTOSTART_NAME}.desktop")))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn autostart_status() -> Result<AutostartStatus, String> {
+    let path = linux_autostart_path()?;
+    let enabled = match fs::read_to_string(&path) {
+        Ok(content) => {
+            let disabled = content.lines().any(|line| {
+                let line = line.trim().to_ascii_lowercase();
+                line == "hidden=true" || line == "x-gnome-autostart-enabled=false"
+            });
+            !disabled
+        }
+        Err(_) => false,
+    };
+    Ok(AutostartStatus { supported: true, enabled })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_autostart(enabled: bool) -> Result<(), String> {
+    let path = linux_autostart_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Unable to create autostart directory: {error}"))?;
+    }
+    let exec = autostart_launch_command()?;
+    let flag = if enabled { "true" } else { "false" };
+    let hidden = if enabled { "false" } else { "true" };
+    let icon = env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/share/icons/hicolor/512x512/apps/ai-usage-widget.png"))
+        .filter(|path| path.exists())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| AUTOSTART_NAME.to_string());
+    let content = format!(
+        "[Desktop Entry]\nType=Application\nName=AI Usage Widget\nComment=Codex, Claude Code usage widget\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Utility;\nStartupWMClass=ai-usage-widget\nHidden={hidden}\nX-GNOME-Autostart-enabled={flag}\nX-GNOME-Autostart-Delay=5\n"
+    );
+    fs::write(&path, content).map_err(|error| format!("Unable to write autostart entry: {error}"))
+}
+
+#[cfg(windows)]
+fn autostart_status() -> Result<AutostartStatus, String> {
+    let output = Command::new("reg")
+        .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", AUTOSTART_NAME])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| format!("Unable to query registry: {error}"))?;
+    Ok(AutostartStatus { supported: true, enabled: output.status.success() })
+}
+
+#[cfg(windows)]
+fn write_autostart(enabled: bool) -> Result<(), String> {
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let mut command = Command::new("reg");
+    if enabled {
+        let exe = format!("\"{}\"", autostart_launch_command()?);
+        command.args(["add", key, "/v", AUTOSTART_NAME, "/t", "REG_SZ", "/d", &exe, "/f"]);
+    } else {
+        command.args(["delete", key, "/v", AUTOSTART_NAME, "/f"]);
+    }
+    let output = command
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| format!("Unable to update registry: {error}"))?;
+    if output.status.success() || !enabled {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_launch_agent_path() -> Result<PathBuf, String> {
+    env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join("Library/LaunchAgents/com.monitorai.usagewidget.plist"))
+        .ok_or_else(|| "HOME is not set".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn autostart_status() -> Result<AutostartStatus, String> {
+    Ok(AutostartStatus { supported: true, enabled: mac_launch_agent_path()?.exists() })
+}
+
+#[cfg(target_os = "macos")]
+fn write_autostart(enabled: bool) -> Result<(), String> {
+    let path = mac_launch_agent_path()?;
+    if !enabled {
+        return match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("Unable to remove launch agent: {error}")),
+        };
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("Unable to create LaunchAgents: {error}"))?;
+    }
+    let exe = autostart_launch_command()?;
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.monitorai.usagewidget</string><key>ProgramArguments</key><array><string>{exe}</string></array><key>RunAtLoad</key><true/></dict></plist>\n"
+    );
+    fs::write(&path, plist).map_err(|error| format!("Unable to write launch agent: {error}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -1249,6 +1396,8 @@ fn main() {
             append_window_debug_log,
             read_provider_log_file,
             set_tray_severity,
+            get_autostart,
+            set_autostart,
             quit_app
         ])
         .run(tauri::generate_context!())

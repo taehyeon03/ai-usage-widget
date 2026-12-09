@@ -1,10 +1,10 @@
 import { readConfig } from "./config.js";
 import { detectProviders } from "./detector.js";
+import { findCodexAccount } from "./accounts.js";
 
+const loadCodexAdapter = () => import("./adapters/codex.js").then((module) => module.getCodexUsage);
 const ADAPTERS = {
-  codex: () => import("./adapters/codex.js").then((module) => module.getCodexUsage),
-  "codex-account1": () => import("./adapters/codex.js").then((module) => module.getCodexUsage),
-  "codex-account2": () => import("./adapters/codex.js").then((module) => module.getCodexUsage),
+  codex: loadCodexAdapter,
   claude: () => import("./adapters/claude.js").then((module) => module.getClaudeUsage),
   gemini: () => import("./adapters/gemini.js").then((module) => module.getGeminiUsage)
 };
@@ -19,7 +19,7 @@ export function getRefreshIntervalSec(projectRoot = process.cwd()) {
 }
 
 export async function getProviderUsage(provider) {
-  const loadAdapter = ADAPTERS[provider];
+  const loadAdapter = ADAPTERS[provider] ?? (/^codex-[A-Za-z0-9_.-]+$/.test(provider) ? loadCodexAdapter : undefined);
   if (!loadAdapter) {
     return {
       provider,
@@ -31,12 +31,9 @@ export async function getProviderUsage(provider) {
 
   try {
     const adapter = await loadAdapter();
-    const codexHome = provider === "codex-account1"
-      ? (process.env.AI_USAGE_CODEX_HOME_1 || `${process.env.HOME}/.codex-account1`)
-      : provider === "codex-account2"
-        ? (process.env.AI_USAGE_CODEX_HOME_2 || `${process.env.HOME}/.codex-account2`)
-        : undefined;
-    const usage = await adapter({ cwd: getCliCwd(), provider, codexHome });
+    const codexAccount = provider.startsWith("codex") ? findCodexAccount(provider) : null;
+    const codexHome = codexAccount?.codexHome;
+    const usage = await adapter({ cwd: getCliCwd(), provider, codexHome, account: codexAccount?.account });
     if (usage) {
       return usage;
     }

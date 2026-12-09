@@ -84,6 +84,21 @@ export function augmentPath(env) {
   };
 }
 
+// When the widget is started from inside an AI agent session (for example a
+// Claude Code terminal), inherited session variables make the child CLI run as
+// a nested agent or with API billing instead of the user's own login.
+const AGENT_ENV_PATTERN = /^(?:CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_.*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_DESKTOP_.*|CLAUDE_PREVIEW_.*|ANTHROPIC_.*|AI_AGENT|CODEX_SANDBOX.*|CODEX_THREAD_ID)$/;
+
+export function scrubAgentEnv(env) {
+  const clean = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!AGENT_ENV_PATTERN.test(key)) {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
+
 function getNvmNodeBinPaths(home) {
   const versionsDir = path.join(home, ".nvm", "versions", "node");
   try {

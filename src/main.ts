@@ -2,8 +2,9 @@ import "./styles.css";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { detectLocale, getMessages } from "./i18n";
-import { renderError, renderLoading, renderSnapshot, renderTransparencyProbe, setRefreshingState, updateProviderPanel } from "./renderer";
-import { appendWindowDebugLog, getDetectedProviders, getProviderUsage, loadAppConfig, saveAppConfig, loadWindowState, saveWindowState, setTraySeverity } from "./tauri";
+import { renderError, renderLoading, renderSnapshot, renderTransparencyProbe, setAutostartState, setRefreshingState, updateProviderPanel } from "./renderer";
+import { recordUsageSample } from "./pace";
+import { appendWindowDebugLog, getAutostart, getDetectedProviders, getProviderUsage, loadAppConfig, saveAppConfig, loadWindowState, saveWindowState, setTraySeverity } from "./tauri";
 import type { AppConfig, AppMetadata, ProviderUsage, UsageSnapshot } from "./types";
 
 const SNAPSHOT_CACHE_KEY = "monitorai:last-snapshot";
@@ -102,6 +103,12 @@ async function startApp(): Promise<void> {
   }
 
   try {
+    setAutostartState(await getAutostart());
+  } catch (error) {
+    console.error("Unable to read start-on-login setting", error);
+  }
+
+  try {
     await currentWindow.setAlwaysOnTop(appConfig.always_on_top);
   } catch (error) {
     console.error("Unable to restore always-on-top setting", error);
@@ -133,6 +140,7 @@ function refreshNow(): void {
 }
 
 async function onConfigSave(newConfig: AppConfig): Promise<void> {
+  const previousConfig = appConfig;
   const visibleProviders = latestSnapshot?.providers.map((provider) => provider.provider) ?? [];
   appConfig = {
     ...newConfig,
@@ -153,7 +161,16 @@ async function onConfigSave(newConfig: AppConfig): Promise<void> {
       renderSnapshot(appRoot, latestSnapshot, text, appMetadata, refreshNow, onConfigSave, appConfig, false);
       updateTraySeverity(latestSnapshot);
     }
-    void refreshAllProviders(); 
+    // Querying the CLIs takes a while; only do it when the change needs fresh data.
+    const intervalChanged = previousConfig.refresh_interval_min !== appConfig.refresh_interval_min;
+    const newlyVisible = Object.entries(appConfig.provider_visibility).some(([provider, visible]) => {
+      return visible && previousConfig.provider_visibility?.[provider] === false;
+    });
+    if (newlyVisible) {
+      void refreshAllProviders();
+    } else if (intervalChanged && !refreshInFlight) {
+      scheduleNextRefresh(appConfig.refresh_interval_min * 60);
+    }
   } catch (error) {
     console.error("Unable to save app config", error);
   }
@@ -434,7 +451,8 @@ function resolveTraySeverity(snapshot: UsageSnapshot): string {
 
     const values = [
       provider.usage.primary ? 100 - provider.usage.primary.percent_left : null,
-      provider.usage.weekly ? 100 - provider.usage.weekly.percent_left : null
+      provider.usage.weekly ? 100 - provider.usage.weekly.percent_left : null,
+      provider.usage.monthly ? 100 - provider.usage.monthly.percent_left : null
     ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
 
     values.forEach((value) => {
@@ -482,6 +500,14 @@ function maybePlayUsageAlerts(providerName: string, previousProvider: ProviderUs
       limit: "weekly",
       previous: previousProvider?.usage?.weekly ? 100 - previousProvider.usage.weekly.percent_left : null,
       current: 100 - nextProvider.usage.weekly.percent_left
+    });
+  }
+
+  if (nextProvider.usage.monthly) {
+    limits.push({
+      limit: "monthly",
+      previous: previousProvider?.usage?.monthly ? 100 - previousProvider.usage.monthly.percent_left : null,
+      current: 100 - nextProvider.usage.monthly.percent_left
     });
   }
 
@@ -604,7 +630,14 @@ async function refreshAllProviders(): Promise<void> {
       updated_at: new Date().toISOString()
     };
 
-    renderSnapshot(appRoot, latestSnapshot, text, appMetadata, refreshNow, onConfigSave, appConfig, true, previousSnapshot);
+    const popoverOpen = Boolean(appRoot.querySelector(".window-config-popover:not([hidden]), .window-info-popover:not([hidden])"));
+    const sameProviders = (previousSnapshot?.providers.map((provider) => provider.provider).join("|") ?? "") === detectedProviders.join("|");
+    if (popoverOpen && sameProviders) {
+      // Don't rebuild the DOM under an open settings/info popover.
+      setRefreshingState(appRoot, text, true);
+    } else {
+      renderSnapshot(appRoot, latestSnapshot, text, appMetadata, refreshNow, onConfigSave, appConfig, true, previousSnapshot);
+    }
     updateTraySeverity(latestSnapshot);
     queueWindowSync();
 
@@ -615,6 +648,15 @@ async function refreshAllProviders(): Promise<void> {
 
       const previousProvider = latestSnapshot.providers.find((provider) => provider.provider === providerName);
       maybePlayUsageAlerts(providerName, previousProvider, nextProvider);
+
+      if (nextProvider.usage && !nextProvider.stale) {
+        (["primary", "weekly", "monthly"] as const).forEach((key) => {
+          const limit = nextProvider.usage?.[key];
+          if (limit) {
+            recordUsageSample(providerName, key, 100 - limit.percent_left);
+          }
+        });
+      }
 
       // Gestionar baseline de la sesion
       if (nextProvider.usage && !nextProvider.stale) {

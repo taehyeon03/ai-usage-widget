@@ -855,3 +855,606 @@ body {
     transform: rotate(360deg);
   }
 }
+
+/* ---- 2026-12 refresh: account cards, sectioned settings, login help ---- */
+
+.widget__header {
+  text-transform: none;
+  font-size: 13px;
+}
+
+.widget__title {
+  gap: 8px;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.widget__title small {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #9aa3b2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.provider-list {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  align-content: start;
+}
+
+.provider {
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  --provider-accent: #62b8ff;
+}
+
+.provider--codex {
+  --provider-accent: #3ecf9e;
+}
+
+.provider--claude {
+  --provider-accent: #e08a5f;
+}
+
+.provider--gemini {
+  --provider-accent: #8ab4ff;
+}
+
+.provider__top {
+  justify-content: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.provider__dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--provider-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--provider-accent) 22%, transparent);
+}
+
+.provider__top .provider__name {
+  flex: 0 0 auto;
+}
+
+.provider__top .provider__plan {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--provider-accent) 18%, transparent);
+  color: var(--provider-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.provider__top .provider__email {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #8f98a8;
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider__top .provider__badge {
+  flex: 0 0 auto;
+}
+
+.provider__message {
+  display: grid;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c9d1df;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.provider__message strong {
+  color: #ffffff;
+  font-size: 12.5px;
+}
+
+.provider__message small {
+  color: #8f98a8;
+  font-size: 11px;
+}
+
+.provider__message--loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9aa3b2;
+}
+
+.provider__message--muted {
+  color: #8f98a8;
+}
+
+.provider__message--error {
+  border-left: 2px solid #f2a33a;
+}
+
+.provider__message--error .provider__message-detail {
+  overflow: hidden;
+  color: #aab2c0;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider__message--login {
+  border-left: 2px solid #62b8ff;
+}
+
+.provider__command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.provider__command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #e6edf7;
+  font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.provider-command-copy {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid rgba(98, 184, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(98, 184, 255, 0.14);
+  color: #cfe9ff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.provider-command-copy:hover {
+  background: rgba(98, 184, 255, 0.26);
+}
+
+/* Settings popover: one column of sections */
+.window-config-popover {
+  width: min(380px, calc(100vw - 24px));
+  min-width: min(300px, calc(100vw - 24px));
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.config-section {
+  display: grid;
+  gap: 9px;
+}
+
+.config-section + .config-section {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.config-section__title {
+  color: #7f8898;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.window-config-popover__row > span:first-child {
+  flex: 1 1 auto;
+}
+
+.window-config-popover__row select {
+  width: auto;
+  min-width: 130px;
+}
+
+.config-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #9aa3b2;
+}
+
+.config-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #f5f7fb;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.config-switch__text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+}
+
+.config-switch__text small {
+  color: #7f8898;
+  font-size: 11px;
+}
+
+.config-autostart-status--error {
+  color: #ff9b9b !important;
+}
+
+.config-switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.config-switch__track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 140ms ease;
+}
+
+.config-switch__track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 140ms ease;
+}
+
+.config-switch input:checked + .config-switch__track {
+  background: #3d9be0;
+}
+
+.config-switch input:checked + .config-switch__track::after {
+  transform: translateX(14px);
+}
+
+.config-switch input:focus-visible + .config-switch__track {
+  outline: 2px solid #9cd7ff;
+  outline-offset: 2px;
+}
+
+.config-switch input:disabled + .config-switch__track {
+  opacity: 0.5;
+}
+
+.config-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.config-segmented label {
+  position: relative;
+  cursor: pointer;
+}
+
+.config-segmented input {
+  position: absolute;
+  opacity: 0;
+}
+
+.config-segmented span {
+  display: block;
+  padding: 5px 6px;
+  border-radius: 4px;
+  color: #aab2c0;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.config-segmented input:checked + span {
+  background: rgba(98, 184, 255, 0.24);
+  color: #ffffff;
+}
+
+.config-segmented input:focus-visible + span {
+  outline: 2px solid #9cd7ff;
+}
+
+.config-transparency-control {
+  min-width: 0;
+  width: 190px;
+  grid-template-columns: 1fr 40px;
+}
+
+.config-provider-list {
+  display: grid;
+  gap: 6px;
+}
+
+.config-provider-toggle {
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.config-provider-toggle__input {
+  margin-top: 2px;
+}
+
+.config-provider-toggle__label {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.config-provider-toggle__label em {
+  color: #9cd7ff;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.config-provider-toggle__label small {
+  overflow: hidden;
+  color: #8f98a8;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-save-button {
+  padding: 8px;
+  border-radius: 6px;
+  background: #3d9be0;
+}
+
+.config-save-button:hover {
+  background: #57adeb;
+}
+
+.window-config-popover,
+.window-info-popover {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.window-config-popover::-webkit-scrollbar,
+.window-info-popover::-webkit-scrollbar {
+  width: 6px;
+}
+
+.window-config-popover::-webkit-scrollbar-thumb,
+.window-info-popover::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.window-config-popover::-webkit-scrollbar-track,
+.window-info-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- Dashboard gauges ---- */
+.provider-list {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.gauges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  gap: 6px 10px;
+}
+
+.gauge {
+  display: grid;
+  flex: 1 1 140px;
+  max-width: 220px;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gauge__dial {
+  width: 100%;
+  max-width: 150px;
+  height: auto;
+  overflow: visible;
+}
+
+.gauge__zone {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: butt;
+}
+
+.gauge__zone--ok {
+  stroke: rgba(79, 201, 120, 0.35);
+}
+
+.gauge__zone--warn {
+  stroke: rgba(242, 163, 58, 0.45);
+}
+
+.gauge__zone--hot {
+  stroke: rgba(223, 63, 63, 0.7);
+}
+
+.gauge__track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.gauge__value {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.35));
+  transition: stroke 300ms ease;
+}
+
+.gauge__tick {
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 1.4;
+}
+
+.gauge__even {
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+  opacity: 0.75;
+}
+
+.gauge__needle {
+  stroke: #f5f7fb;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.gauge__hub {
+  fill: #f5f7fb;
+}
+
+.gauge__value-text {
+  font-size: 22px;
+  font-weight: 800;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge__value-text tspan {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gauge__label-text {
+  fill: #9aa3b2;
+  font-size: 10px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+.gauge--dim .gauge__needle,
+.gauge--dim .gauge__hub {
+  opacity: 0.5;
+}
+
+.gauge__info {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  max-width: 100%;
+  margin-top: -6px;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.gauge__pace {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.gauge__pace--ok {
+  color: #77d895;
+}
+
+.gauge__pace--warn {
+  color: #f2c14e;
+}
+
+.gauge__pace--hot {
+  color: #ff7a7a;
+}
+
+.gauge__pace--muted {
+  color: #8f98a8;
+  font-weight: 500;
+}
+
+.gauge__rate,
+.gauge__reset {
+  color: #8f98a8;
+  font-size: 10.5px;
+}
+
+/* ---- Bigger gauges: cards fill the window, dials scale with it ---- */
+.provider-list {
+  align-content: stretch;
+  grid-auto-rows: 1fr;
+}
+
+.provider {
+  grid-template-rows: auto 1fr auto;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.provider__top .provider__name {
+  font-size: 16px;
+}
+
+.provider__top .provider__plan {
+  font-size: 11.5px;
+}
+
+.provider__top .provider__email {
+  font-size: 12.5px;
+}
+
+.gauges {
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.gauge {
+  flex: 1 1 170px;
+  max-width: 320px;
+  gap: 4px;
+}
+
+.gauge__dial {
+  max-width: 230px;
+}
+
+.gauge__info {
+  margin-top: -10px;
+  gap: 2px;
+}
+
+.gauge__pace {
+  font-size: 13.5px;
+}
+
+.gauge__rate,
+.gauge__reset {
+  font-size: 12px;
+}

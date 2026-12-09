@@ -33,13 +33,14 @@ const STATE_ACTIONS = {
 const PROVIDER_LABELS = {
   claude: "Claude Code CLI",
   codex: "Codex CLI",
-  "codex-account1": "Codex 계정 1",
-  "codex-account2": "Codex 계정 2",
   gemini: "Gemini CLI"
 };
 
 export function providerLabel(provider) {
-  return PROVIDER_LABELS[provider] ?? "CLI";
+  if (PROVIDER_LABELS[provider]) {
+    return PROVIDER_LABELS[provider];
+  }
+  return String(provider).startsWith("codex-") ? "Codex CLI" : "CLI";
 }
 
 export function buildProviderStatus(provider, state, options = {}) {
@@ -58,7 +59,7 @@ export function buildProviderStatus(provider, state, options = {}) {
 }
 
 export function readyProvider(provider, usage) {
-  const exhausted = usage?.primary?.percent_left === 0;
+  const exhausted = usage?.primary?.percent_left === 0 || usage?.weekly?.percent_left === 0;
   return {
     provider,
     available: true,

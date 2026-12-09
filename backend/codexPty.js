@@ -2,7 +2,7 @@ import pty from "node-pty";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getPtyShellLaunch, augmentPath } from "./platform.js";
+import { getPtyShellLaunch, augmentPath, scrubAgentEnv } from "./platform.js";
 import { parseCodexStatus } from "./parser.js";
 import { preparePtyRuntime } from "./ptySupport.js";
 import { closePtyChild } from "./ptyCleanup.js";
@@ -28,7 +28,7 @@ export function runCodexStatusPty(options = {}) {
 
     try {
       const launch = getPtyShellLaunch("codex --no-alt-screen");
-      const env = augmentPath({ ...process.env, ...(options.env ?? {}) });
+      const env = augmentPath(scrubAgentEnv({ ...process.env, ...(options.env ?? {}) }));
       preparePtyRuntime();
       child = pty.spawn(
         launch.file,
@@ -49,6 +49,7 @@ export function runCodexStatusPty(options = {}) {
         stderr: failureReason,
         code: null,
         debugLogPath: writeDebugLog({
+          provider: options.provider,
           ok: false,
           rawOutput: output,
           cleanedOutput: "",
@@ -91,6 +92,7 @@ export function runCodexStatusPty(options = {}) {
         stderr: failureReason,
         code: ok ? 0 : null,
         debugLogPath: writeDebugLog({
+          provider: options.provider,
           ok,
           rawOutput: output,
           cleanedOutput,
@@ -174,7 +176,6 @@ function isReadyForStatusCommand(output) {
     return false;
   }
 
-  const hasStableHeader = /model:\s+/i.test(screen) && /directory:\s+/i.test(screen);
   const hasReadySignal = /(Tip:|Heads up)/i.test(screen);
   const stillOnlyBooting = /Booting MCP server/i.test(screen) && !hasReadySignal;
 
@@ -182,7 +183,18 @@ function isReadyForStatusCommand(output) {
     return false;
   }
 
-  return hasStableHeader && hasReadySignal;
+  // Codex <= 0.1xx printed "model:"/"directory:" header lines.
+  const hasLegacyHeader = /model:\s+/i.test(screen) && /directory:\s+/i.test(screen);
+  if (hasLegacyHeader && hasReadySignal) {
+    return true;
+  }
+
+  // Newer Codex shows a composer ("› Ask Codex ...") plus a status footer and
+  // briefly says "loading" while the session starts.
+  const hasComposer = /›\s*(?:Ask Codex|Explain|Find|Implement|Write|Summarize|Improve|Run|Use|Fix)/i.test(screen)
+    || /for\s*agents/i.test(screen);
+  const stillLoading = /OpenAI Codex \(v[^)]*\)\s*loading/i.test(screen);
+  return hasComposer && hasReadySignal && !stillLoading;
 }
 
 function isTrustPrompt(output) {
@@ -198,7 +210,16 @@ function hasCodexUsage(output) {
 function sendStatusCommand(child, eventLog) {
   try {
     eventLog.push(`${timestamp()} WRITE /status`);
-    child.write("/status\r");
+    child.write("/status");
+    // Newer Codex opens a slash-command popup while typing; submit after it settles.
+    setTimeout(() => {
+      try {
+        eventLog.push(`${timestamp()} WRITE enter`);
+        child.write("\r");
+      } catch {
+        // The retry timer or the overall timeout will report the failure.
+      }
+    }, 350);
     return true;
   } catch {
     return false;
@@ -215,11 +236,12 @@ function submitPendingCommand(child, eventLog) {
   }
 }
 
-function writeDebugLog({ ok, rawOutput, cleanedOutput, failureReason, eventLog }) {
+function writeDebugLog({ provider, ok, rawOutput, cleanedOutput, failureReason, eventLog }) {
   const logDir = path.join(os.tmpdir(), "ai-usage-widget");
   mkdirSync(logDir, { recursive: true });
 
-  const logPath = path.join(logDir, "codex-debug.log");
+  const name = String(provider ?? "codex").replace(/[^A-Za-z0-9_.-]/g, "_");
+  const logPath = path.join(logDir, `${name}-debug.log`);
   const body = [
     `timestamp=${new Date().toISOString()}`,
     `ok=${ok}`,

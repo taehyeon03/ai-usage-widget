@@ -184,3 +184,23 @@ test("keeps codex 5h and weekly resets independent with long progress bars", () 
   assert.equal(usage.weekly.percent_left, 6);
   assert.equal(usage.weekly.reset, "09:24 on 29 Apr");
 });
+
+test("parses Codex 0.166 weekly-only status with account line", () => {
+  const output = [
+    "Account:             someone@example.com (Pro 100)",
+    "Weekly limit:        [███████████░░░░░░░░░] 57% left (resets 5:14 PM on 12 Dec)  › Ask Codex to do anything"
+  ].join("\n");
+  assert.deepEqual(parseCodexStatus(output), {
+    primary: undefined,
+    weekly: { percent_left: 57, reset: "5:14 PM on 12 Dec" }
+  });
+});
+
+test("parses Codex free-plan monthly limit", () => {
+  const output = "Monthly limit:       [████████████████████] 100% left (resets 12:29 PM on 8 Jan)  › Ask Codex";
+  assert.deepEqual(parseCodexStatus(output), {
+    primary: undefined,
+    weekly: undefined,
+    monthly: { percent_left: 100, reset: "12:29 PM on 8 Jan" }
+  });
+});

@@ -64,8 +64,12 @@ export function parseCodexStatus(output) {
     /week(?:ly)?(?:\s+limit|\s+remaining)?[^0-9]{0,100}(\d+(?:\.\d+)?)\s*%(?:\s*left)?/i,
     /week(?:ly)?\s+remaining[^0-9]*(\d+(?:\.\d+)?)\s*%/i
   ]);
+  const monthlyPercent = findPercent(output, [
+    /month(?:ly)?(?:\s+limit|\s+remaining)?[^0-9]{0,100}(\d+(?:\.\d+)?)\s*%(?:\s*left)?/i
+  ]);
   const reset = findScopedReset(output, /5h/i);
   const weeklyReset = findScopedReset(output, /weekly|week/i);
+  const monthlyReset = findScopedReset(output, /monthly|month/i);
 
   const primary = fiveHourPercent === null || reset === "unknown" ? undefined : {
     percent_left: fiveHourPercent,
@@ -75,14 +79,19 @@ export function parseCodexStatus(output) {
     percent_left: weeklyPercent,
     reset: weeklyReset
   };
+  const monthly = monthlyPercent === null || monthlyReset === "unknown" ? undefined : {
+    percent_left: monthlyPercent,
+    reset: monthlyReset
+  };
 
-  if (!primary && !weekly) {
+  if (!primary && !weekly && !monthly) {
     return null;
   }
 
   return {
     primary,
-    weekly
+    weekly,
+    ...(monthly ? { monthly } : {})
   };
 }
 

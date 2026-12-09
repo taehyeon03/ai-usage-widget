@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, ProviderUsage, UsageSnapshot } from "./types";
+import type { AppConfig, AutostartStatus, ProviderUsage, UsageSnapshot } from "./types";
 
 const SNAPSHOT_TIMEOUT_MS = 45_000;
 
@@ -53,6 +53,14 @@ export async function readProviderLogFile(path: string): Promise<string> {
 
 export async function setTraySeverity(severity: string): Promise<void> {
   await invoke("set_tray_severity", { severity });
+}
+
+export async function getAutostart(): Promise<AutostartStatus> {
+  return invoke<AutostartStatus>("get_autostart");
+}
+
+export async function setAutostart(enabled: boolean): Promise<AutostartStatus> {
+  return invoke<AutostartStatus>("set_autostart", { enabled });
 }
 
 export async function quitApp(): Promise<void> {

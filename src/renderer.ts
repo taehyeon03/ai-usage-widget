@@ -1,18 +1,35 @@
-import type { AppConfig, AppMetadata, ProviderUsage, UsageSnapshot, ViewMode } from "./types";
+import type { AppConfig, AppMetadata, AutostartStatus, ProviderUsage, UsageSnapshot, ViewMode } from "./types";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { Messages } from "./i18n";
-import { quitApp, readProviderLogFile } from "./tauri";
+import type { Locale, Messages } from "./i18n";
+import { quitApp, readProviderLogFile, setAutostart } from "./tauri";
+import { estimatePace, type LimitKey } from "./pace";
 
 type ResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
 
 const providerLabels: Record<string, string> = {
   codex: "Codex",
-  "codex-account1": "Codex 계정 1",
-  "codex-account2": "Codex 계정 2",
   claude: "Claude Code",
   gemini: "Gemini"
 };
+
+let autostartState: AutostartStatus | null = null;
+
+export function setAutostartState(state: AutostartStatus | null): void {
+  autostartState = state;
+}
+
+function providerBaseName(provider: string): string {
+  if (providerLabels[provider]) {
+    return providerLabels[provider];
+  }
+  return provider.startsWith("codex-") ? "Codex" : provider;
+}
+
+function providerKind(provider: string): string {
+  return provider.startsWith("codex") ? "codex" : provider;
+}
+
 const LATEST_RELEASE_URL = "https://api.github.com/repos/odrasile/ai-usage-widget/releases/latest";
 
 function defaultConfig(): AppConfig {
@@ -83,6 +100,8 @@ export function updateProviderPanel(
   isVisible: boolean,
   previousProvider?: ProviderUsage
 ): void {
+  updateProviderToggleLabel(root, provider);
+
   if (!isVisible) {
     updateFooterState(root, text, updatedAt, isRefreshing);
     return;
@@ -197,52 +216,71 @@ function createShell(
   header.className = "widget__header";
   header.setAttribute("data-tauri-drag-region", "");
   
-  const displayTitle = currentConfig.view_mode === "consumed" ? text.appTitleConsumed : text.appTitleFree;
+  const displayTitle = text.appTitle;
+  const modeLabel = currentConfig.view_mode === "consumed" ? text.modeConsumed : text.modeFree;
 
   header.innerHTML = `
-    <span class="widget__title" data-tauri-drag-region="">${escapeHtml(displayTitle)}</span>
+    <span class="widget__title" data-tauri-drag-region="">${escapeHtml(displayTitle)}<small data-tauri-drag-region="">${escapeHtml(modeLabel)}</small></span>
     <div class="window-actions">
       <div class="window-config-wrap">
         <button class="window-config" type="button" aria-label="${escapeHtml(text.config)}" title="${escapeHtml(text.config)}" aria-expanded="false">⚙</button>
         <div class="window-config-popover" hidden>
           <div class="window-config-popover__title">${escapeHtml(text.config)}</div>
-          <div class="window-config-popover__row">
-            <span>${escapeHtml(text.refreshInterval)} (${escapeHtml(text.minutes)})</span>
-            <input type="number" class="config-refresh-input" min="1" max="60" step="1" value="2">
+          <div class="config-section">
+            <span class="config-section__title">${escapeHtml(text.general)}</span>
+            ${autostartState?.supported ? `
+              <label class="config-switch" title="${escapeHtml(text.startOnLoginHint)}">
+                <span class="config-switch__text">
+                  <span>${escapeHtml(text.startOnLogin)}</span>
+                  <small class="config-autostart-status">${escapeHtml(text.startOnLoginHint)}</small>
+                </span>
+                <input class="config-autostart-input" type="checkbox" role="switch"${autostartState.enabled ? " checked" : ""}>
+                <span class="config-switch__track" aria-hidden="true"></span>
+              </label>
+            ` : ""}
+            <div class="window-config-popover__row">
+              <span>${escapeHtml(text.refreshInterval)}</span>
+              <label class="config-number">
+                <input type="number" class="config-refresh-input" min="1" max="60" step="1" value="2">
+                <span>${escapeHtml(text.minutes)}</span>
+              </label>
+            </div>
+            <div class="window-config-popover__row">
+              <span>${escapeHtml(text.language)}</span>
+              <select class="config-language-select">
+                <option value="ko">한국어</option>
+                <option value="en">English</option>
+                <option value="es">Español</option>
+              </select>
+            </div>
           </div>
-          <div class="window-config-popover__row">
-            <span>${escapeHtml(text.displayMode)}</span>
-            <select class="config-view-mode-select">
-              <option value="consumed">${escapeHtml(text.modeConsumed)}</option>
-              <option value="free">${escapeHtml(text.modeFree)}</option>
-            </select>
-          </div>
-          <div class="window-config-popover__row config-transparency-row">
-            <span>${escapeHtml(text.transparency)}</span>
-            <label class="config-transparency-control">
-              <input type="range" class="config-transparency-input" min="20" max="90" step="1" value="${Math.round(currentConfig.transparency_percent)}">
-              <strong class="config-transparency-value">${Math.round(currentConfig.transparency_percent)}%</strong>
+          <div class="config-section">
+            <span class="config-section__title">${escapeHtml(text.appearance)}</span>
+            <div class="config-segmented" role="radiogroup" aria-label="${escapeHtml(text.displayMode)}">
+              <label><input type="radio" name="config-view-mode" value="consumed"><span>${escapeHtml(text.modeConsumed)}</span></label>
+              <label><input type="radio" name="config-view-mode" value="free"><span>${escapeHtml(text.modeFree)}</span></label>
+            </div>
+            <div class="window-config-popover__row config-transparency-row">
+              <span>${escapeHtml(text.transparency)}</span>
+              <label class="config-transparency-control">
+                <input type="range" class="config-transparency-input" min="20" max="90" step="1" value="${Math.round(currentConfig.transparency_percent)}">
+                <strong class="config-transparency-value">${Math.round(currentConfig.transparency_percent)}%</strong>
+              </label>
+            </div>
+            <label class="config-switch">
+              <span class="config-switch__text"><span>${escapeHtml(text.soundAlerts)}</span></span>
+              <input class="config-sound-alerts-input" type="checkbox" role="switch">
+              <span class="config-switch__track" aria-hidden="true"></span>
             </label>
           </div>
-          <label class="window-config-popover__row config-sound-toggle">
-            <span>${escapeHtml(text.soundAlerts)}</span>
-            <input class="config-sound-alerts-input" type="checkbox">
-          </label>
           ${currentProviders.length > 0 ? `
-            <div class="window-config-popover__group">
-              <span class="window-config-popover__group-title">${escapeHtml(text.providerVisibility)}</span>
+            <div class="config-section">
+              <span class="config-section__title">${escapeHtml(text.providerVisibility)}</span>
               <div class="config-provider-list">
                 ${renderProviderVisibilityControls(currentConfig.provider_visibility, currentProviders)}
               </div>
             </div>
           ` : ""}
-          <div class="window-config-popover__row">
-            <span>${escapeHtml(text.language)}</span>
-            <select class="config-language-select">
-              <option value="en">English</option>
-              <option value="es">Español</option>
-            </select>
-          </div>
           <button class="config-save-button" type="button">${escapeHtml(text.save)}</button>
         </div>
       </div>
@@ -331,7 +369,9 @@ function createShell(
 
   if (configButton && configPopover) {
     const refreshInput = configPopover.querySelector<HTMLInputElement>(".config-refresh-input");
-    const viewModeSelect = configPopover.querySelector<HTMLSelectElement>(".config-view-mode-select");
+    const viewModeInputs = Array.from(configPopover.querySelectorAll<HTMLInputElement>('input[name="config-view-mode"]'));
+    const autostartInput = configPopover.querySelector<HTMLInputElement>(".config-autostart-input");
+    const autostartStatus = configPopover.querySelector<HTMLElement>(".config-autostart-status");
     const transparencyInput = configPopover.querySelector<HTMLInputElement>(".config-transparency-input");
     const transparencyValue = configPopover.querySelector<HTMLElement>(".config-transparency-value");
     const soundAlertsInput = configPopover.querySelector<HTMLInputElement>(".config-sound-alerts-input");
@@ -339,11 +379,35 @@ function createShell(
     const saveButton = configPopover.querySelector<HTMLButtonElement>(".config-save-button");
 
     if (refreshInput) refreshInput.value = currentConfig.refresh_interval_min.toString();
-    if (viewModeSelect) viewModeSelect.value = currentConfig.view_mode;
+    viewModeInputs.forEach((input) => {
+      input.checked = input.value === currentConfig.view_mode;
+    });
     if (transparencyInput) transparencyInput.value = Math.round(currentConfig.transparency_percent).toString();
     if (transparencyValue) transparencyValue.textContent = `${Math.round(currentConfig.transparency_percent)}%`;
     if (soundAlertsInput) soundAlertsInput.checked = currentConfig.sound_alerts?.enabled === true;
     if (languageSelect) languageSelect.value = currentConfig.locale || text.locale;
+
+    autostartInput?.addEventListener("change", async () => {
+      const requested = autostartInput.checked;
+      autostartInput.disabled = true;
+      try {
+        autostartState = await setAutostart(requested);
+        autostartInput.checked = autostartState.enabled;
+        if (autostartStatus) {
+          autostartStatus.textContent = text.startOnLoginHint;
+          autostartStatus.classList.remove("config-autostart-status--error");
+        }
+      } catch (error) {
+        autostartInput.checked = !requested;
+        if (autostartStatus) {
+          const message = error instanceof Error ? error.message : String(error);
+          autostartStatus.textContent = `${text.startOnLoginFailed}: ${message}`;
+          autostartStatus.classList.add("config-autostart-status--error");
+        }
+      } finally {
+        autostartInput.disabled = false;
+      }
+    });
 
     transparencyInput?.addEventListener("input", () => {
       const value = Math.min(90, Math.max(20, parseInt(transparencyInput.value, 10) || 66));
@@ -374,13 +438,14 @@ function createShell(
     });
 
     saveButton?.addEventListener("click", () => {
-      if (refreshInput && viewModeSelect && languageSelect) {
+      if (refreshInput && languageSelect) {
+        const selectedMode = viewModeInputs.find((input) => input.checked)?.value === "free" ? "free" : "consumed";
         onConfigSave({
           refresh_interval_min: Math.min(60, Math.max(1, parseInt(refreshInput.value, 10) || 2)),
-          view_mode: viewModeSelect.value as any,
+          view_mode: selectedMode,
           transparency_percent: Math.min(90, Math.max(20, parseInt(transparencyInput?.value ?? "", 10) || currentConfig.transparency_percent)),
           always_on_top: currentConfig.always_on_top,
-          locale: languageSelect.value as any,
+          locale: languageSelect.value as Locale,
           sound_alerts: {
             enabled: soundAlertsInput?.checked === true,
             thresholds: currentConfig.sound_alerts?.thresholds ?? [75, 90]
@@ -493,10 +558,28 @@ function renderProviderVisibilityControls(
     return `
       <label class="config-provider-toggle">
         <input class="config-provider-toggle__input" type="checkbox" data-provider="${escapeHtml(provider.provider)}" ${checked}>
-        <span>${escapeHtml(providerLabels[provider.provider] ?? provider.provider)}</span>
+        <span class="config-provider-toggle__label">${providerToggleLabelHtml(provider)}</span>
       </label>
     `;
   }).join("");
+}
+
+function providerToggleLabelHtml(provider: ProviderUsage): string {
+  return `
+    <span>${escapeHtml(providerBaseName(provider.provider))}${provider.account?.plan ? ` <em>${escapeHtml(provider.account.plan)}</em>` : ""}</span>
+    ${provider.account?.email ? `<small>${escapeHtml(provider.account.email)}</small>` : ""}
+  `;
+}
+
+function updateProviderToggleLabel(root: HTMLElement, provider: ProviderUsage): void {
+  if (!provider.account) {
+    return;
+  }
+  const input = root.querySelector<HTMLInputElement>(`.config-provider-toggle__input[data-provider="${escapeAttribute(provider.provider)}"]`);
+  const label = input?.parentElement?.querySelector<HTMLElement>(".config-provider-toggle__label");
+  if (label) {
+    label.innerHTML = providerToggleLabelHtml(provider);
+  }
 }
 
 function collectProviderVisibility(
@@ -618,72 +701,128 @@ function createBody(isRefreshing: boolean, text: Messages): HTMLElement {
 function renderProvider(provider: ProviderUsage, text: Messages, viewMode: ViewMode, previousUsage?: ProviderUsage): HTMLElement {
   const item = document.createElement("article");
   const stateClass = provider.state ? ` provider--state-${provider.state}` : "";
-  item.className = `provider${stateClass}${provider.stale ? " provider--stale" : ""}${provider.refreshing ? " provider--refreshing" : ""}`;
+  item.className = `provider provider--${providerKind(provider.provider)}${stateClass}${provider.stale ? " provider--stale" : ""}${provider.refreshing ? " provider--refreshing" : ""}`;
   item.dataset.provider = provider.provider;
   if (provider.state) {
     item.dataset.state = provider.state;
   }
 
+  const header = renderProviderHeader(provider);
+
   if (!provider.usage) {
-    const statusTitle = providerStatusTitle(provider, text);
-    const isGemini = provider.provider === "gemini";
-    const label5h = isGemini ? "24h" : text.limit5h;
-    
-    item.innerHTML = `
-      <div class="provider__top">
-        <strong>${providerLabels[provider.provider] ?? provider.provider}</strong>
-        <span>--</span>
-      </div>
-      <div class="limit-row">
-        <div class="limit-row__meta limit-row__meta--status">
-          <span class="limit-row__label">${escapeHtml(label5h)}</span>
-          <span class="limit-row__reset limit-row__reset--status" title="${escapeHtml(statusTitle)}">${renderProviderStatus(provider, text)}</span>
-        </div>
-        <div class="meter meter--empty" aria-label="Usage unavailable">
-          <span class="meter__solid" style="width: 0%"></span>
-        </div>
-      </div>
-    `;
+    item.innerHTML = `${header}${renderProviderMessage(provider, text)}`;
     attachLogCopyHandlers(item, text);
+    attachCommandCopyHandlers(item, text);
     return item;
   }
 
   const isGemini = provider.provider === "gemini";
-  const label5h = isGemini ? "24h" : text.limit5h;
-  let primary = "";
-  if (provider.usage.primary) {
-    const resetValue = isGemini ? "23:59" : provider.usage.primary.reset;
-    const primaryUsed = 100 - provider.usage.primary.percent_left;
-    const primaryPrevious = previousUsage?.usage?.primary
-      ? (100 - previousUsage.usage.primary.percent_left)
-      : null;
-    primary = renderLimitRow(label5h, primaryUsed, primaryPrevious, resetValue, text, viewMode, provider.stale || provider.refreshing, false);
-  } else {
-    primary = renderUnavailableLimitRow(label5h, text);
-  }
-  
-  let weekly = "";
-  if (provider.usage.weekly) {
-    const weeklyUsed = 100 - provider.usage.weekly.percent_left;
-    const weeklyPrevious = previousUsage?.usage?.weekly ? (100 - previousUsage.usage.weekly.percent_left) : null;
-    weekly = renderLimitRow(text.weekly, weeklyUsed, weeklyPrevious, provider.usage.weekly.reset, text, viewMode, provider.stale || provider.refreshing, true);
-  }
+  const dim = Boolean(provider.stale || provider.refreshing);
+  const gauges: string[] = [];
+  const limits: Array<{ key: LimitKey; label: string; long: boolean }> = [
+    { key: "primary", label: isGemini ? "24h" : text.limit5h, long: false },
+    { key: "weekly", label: text.weekly, long: true },
+    { key: "monthly", label: text.monthly, long: true }
+  ];
+  limits.forEach(({ key, label, long }) => {
+    const limit = provider.usage?.[key];
+    if (!limit) {
+      return;
+    }
+    const used = clampPercent(100 - limit.percent_left);
+    const reset = key === "primary" && isGemini ? "23:59" : limit.reset;
+    gauges.push(renderGauge(provider.provider, key, label, used, reset, text, viewMode, dim, long));
+  });
+
+  const rows = gauges.length > 0
+    ? [`<div class="gauges">${gauges.join("")}</div>`]
+    : [`<div class="provider__message provider__message--muted">${escapeHtml(text.noLimitReported)}</div>`];
 
   const warning = provider.stale && provider.status
     ? `<div class="provider__warning" title="${escapeHtml(providerStatusTitle(provider, text))}"><span class="provider__warning-icon">!</span><span class="provider__warning-text">${renderProviderStatus(provider, text)}</span></div>`
     : "";
+  const login = provider.state === "auth_required" ? renderLoginHelp(provider, text) : "";
 
-  item.innerHTML = `
-    <div class="provider__top">
-      <strong>${providerLabels[provider.provider] ?? provider.provider}</strong>${provider.stale ? '<span class="provider__badge" aria-hidden="true">!</span>' : ""}
-    </div>
-    ${primary}
-    ${weekly}
-    ${warning}
-  `;
-
+  item.innerHTML = `${header}${rows.join("")}${login}${warning}`;
   attachLogCopyHandlers(item, text);
+  attachCommandCopyHandlers(item, text);
   return item;
+}
+
+function renderProviderHeader(provider: ProviderUsage): string {
+  const plan = provider.account?.plan;
+  const email = provider.account?.email;
+  return `
+    <div class="provider__top">
+      <span class="provider__dot" aria-hidden="true"></span>
+      <strong class="provider__name">${escapeHtml(providerBaseName(provider.provider))}</strong>
+      ${plan ? `<span class="provider__plan">${escapeHtml(plan)}</span>` : ""}
+      ${email ? `<span class="provider__email" title="${escapeHtml(email)}">${escapeHtml(email)}</span>` : ""}
+      ${provider.stale ? '<span class="provider__badge" aria-hidden="true">!</span>' : ""}
+    </div>
+  `;
+}
+
+function renderProviderMessage(provider: ProviderUsage, text: Messages): string {
+  if (provider.refreshing && !provider.state) {
+    return `
+      <div class="provider__message provider__message--loading">
+        <span class="state-icon state-icon--spin" aria-hidden="true"></span>
+        <span>${escapeHtml(text.refreshingProviders)}</span>
+      </div>
+    `;
+  }
+
+  if (provider.state === "auth_required") {
+    return renderLoginHelp(provider, text);
+  }
+
+  const title = provider.state === "update_required" ? text.updateCli : text.queryFailed;
+  return `
+    <div class="provider__message provider__message--error" title="${escapeHtml(providerStatusTitle(provider, text))}">
+      <strong>${escapeHtml(title)}</strong>
+      <span class="provider__message-detail">${renderProviderStatus(provider, text)}</span>
+      <small>${escapeHtml(text.retrying)}</small>
+    </div>
+  `;
+}
+
+function renderLoginHelp(provider: ProviderUsage, text: Messages): string {
+  const command = provider.login_command;
+  return `
+    <div class="provider__message provider__message--login">
+      <strong>${escapeHtml(text.loginRequired)}</strong>
+      ${command ? `
+        <small>${escapeHtml(text.loginHint)}</small>
+        <div class="provider__command">
+          <code>${escapeHtml(command)}</code>
+          <button class="provider-command-copy" type="button" data-command="${escapeHtml(command)}" title="${escapeHtml(text.copyCommand)}" aria-label="${escapeHtml(text.copyCommand)}">${escapeHtml(text.copyCommand)}</button>
+        </div>
+      ` : `<small>${escapeHtml(formatStatus(provider.status ?? ""))}</small>`}
+    </div>
+  `;
+}
+
+function attachCommandCopyHandlers(root: HTMLElement, text: Messages): void {
+  root.querySelectorAll<HTMLButtonElement>(".provider-command-copy").forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const command = button.dataset.command;
+      if (!command) {
+        return;
+      }
+      try {
+        await writeClipboardText(command);
+        button.textContent = text.copied;
+        window.setTimeout(() => {
+          button.textContent = text.copyCommand;
+        }, 1500);
+      } catch {
+        button.title = text.copyLogFailed;
+      }
+    });
+  });
 }
 
 function renderUnavailableLimitRow(label: string, text: Messages): string {
@@ -811,44 +950,158 @@ function updateFooterRefreshingState(shell: HTMLElement | null, text: Messages, 
   footer.textContent = isRefreshing ? text.refreshing : fallbackLabel;
 }
 
-function renderLimitRow(label: string, rawPercentUsed: number, previousPercentUsed: number | null, reset: string, text: Messages, viewMode: ViewMode, stale = false, isWeekly = false): string {
-  const current = clampPercent(rawPercentUsed);
-  const previous = (previousPercentUsed !== null && previousPercentUsed <= current) ? clampPercent(previousPercentUsed) : current;
-  
-  const displayPercent = viewMode === "consumed" ? current : (100 - current);
-  const color = stale ? "rgb(126, 132, 144)" : usageColor(current);
-  const localizedReset = formatResetText(reset, text.locale, isWeekly);
-  const hasDelta = current > previous && !stale;
+// ---- Dashboard gauge ------------------------------------------------------
+const GAUGE_START = 150;
+const GAUGE_SWEEP = 240;
 
-  const displayLabel = label;
+function gaugePoint(cx: number, cy: number, r: number, angle: number): [number, number] {
+  const rad = (angle * Math.PI) / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
 
-  let solidWidth: number;
-  let deltaWidth: number;
-  let deltaLeft: number;
+function gaugeArc(cx: number, cy: number, r: number, fromPercent: number, toPercent: number): string {
+  const from = GAUGE_START + (GAUGE_SWEEP * clampPercent(fromPercent)) / 100;
+  const to = GAUGE_START + (GAUGE_SWEEP * clampPercent(toPercent)) / 100;
+  if (to - from < 0.01) {
+    return "";
+  }
+  const [x0, y0] = gaugePoint(cx, cy, r, from);
+  const [x1, y1] = gaugePoint(cx, cy, r, to);
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
 
-  if (viewMode === "consumed") {
-    solidWidth = previous;
-    deltaWidth = current - previous;
-    deltaLeft = previous;
-  } else {
-    solidWidth = 100 - current;
-    deltaWidth = current - previous;
-    deltaLeft = 100 - current;
+function renderGauge(
+  providerName: string,
+  key: LimitKey,
+  label: string,
+  used: number,
+  reset: string,
+  text: Messages,
+  viewMode: ViewMode,
+  dim: boolean,
+  isLong: boolean
+): string {
+  const resetAt = parseResetDate(reset);
+  const pace = estimatePace(providerName, key, used, resetAt);
+  const color = dim ? "rgb(126, 132, 144)" : usageColor(used);
+  const display = viewMode === "consumed" ? used : 100 - used;
+  const cx = 60;
+  const cy = 58;
+  const r = 46;
+
+  // Coloured zones on the dial, like the red line on a tachometer.
+  const zones = [
+    { from: 0, to: 60, cls: "gauge__zone--ok" },
+    { from: 60, to: 85, cls: "gauge__zone--warn" },
+    { from: 85, to: 100, cls: "gauge__zone--hot" }
+  ].map((zone) => `<path class="gauge__zone ${zone.cls}" d="${gaugeArc(cx, cy, r + 7, zone.from, zone.to)}"/>`).join("");
+
+  const ticks = [0, 25, 50, 75, 100].map((value) => {
+    const angle = GAUGE_START + (GAUGE_SWEEP * value) / 100;
+    const [x0, y0] = gaugePoint(cx, cy, r - 9, angle);
+    const [x1, y1] = gaugePoint(cx, cy, r - 5, angle);
+    return `<line class="gauge__tick" x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"/>`;
+  }).join("");
+
+  let evenMark = "";
+  if (pace.evenPacePercent !== null) {
+    const angle = GAUGE_START + (GAUGE_SWEEP * clampPercent(pace.evenPacePercent)) / 100;
+    const [x0, y0] = gaugePoint(cx, cy, r - 6, angle);
+    const [x1, y1] = gaugePoint(cx, cy, r + 10, angle);
+    evenMark = `<line class="gauge__even" x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"><title>${escapeHtml(text.evenPace)} ${Math.round(pace.evenPacePercent)}%</title></line>`;
   }
 
+  const needleAngle = GAUGE_START + (GAUGE_SWEEP * used) / 100;
+  const [nx, ny] = gaugePoint(cx, cy, r - 12, needleAngle);
+
+  const svg = `
+    <svg class="gauge__dial" viewBox="0 0 120 104" role="img" aria-label="${escapeHtml(label)} ${Math.round(display)}%">
+      ${zones}
+      <path class="gauge__track" d="${gaugeArc(cx, cy, r, 0, 100)}"/>
+      <path class="gauge__value" d="${gaugeArc(cx, cy, r, 0, used)}" style="stroke: ${color}"/>
+      ${ticks}
+      ${evenMark}
+      <line class="gauge__needle" x1="${cx}" y1="${cy}" x2="${nx.toFixed(2)}" y2="${ny.toFixed(2)}"/>
+      <circle class="gauge__hub" cx="${cx}" cy="${cy}" r="3.5"/>
+      <text class="gauge__value-text" x="${cx}" y="${cy + 26}" style="fill: ${color}">${Math.round(display)}<tspan dx="1">%</tspan></text>
+      <text class="gauge__label-text" x="${cx}" y="${cy + 40}">${escapeHtml(label)}</text>
+    </svg>
+  `;
+
   return `
-    <div class="limit-row">
-      <div class="limit-row__meta">
-        <span class="limit-row__label">${escapeHtml(displayLabel)}</span>
-        <span class="limit-row__reset">${escapeHtml(text.reset)} ${escapeHtml(localizedReset)}</span>
-        <strong style="color: ${color}">${Math.round(displayPercent)}%</strong>
-      </div>
-      <div class="meter" aria-label="${Math.round(displayPercent)} percent ${viewMode}">
-        <span class="meter__solid" style="width: ${solidWidth}%; background: ${color}"></span>
-        ${hasDelta ? `<span class="meter__delta" style="left: ${deltaLeft}%; width: ${deltaWidth}%; background: ${color}"></span>` : ""}
+    <div class="gauge${dim ? " gauge--dim" : ""}">
+      ${svg}
+      <div class="gauge__info">
+        ${renderPaceLine(pace, used, text, isLong)}
+        <span class="gauge__reset">${escapeHtml(text.resetsIn.replace("{when}", formatResetText(reset, text.locale, isLong)))}</span>
       </div>
     </div>
   `;
+}
+
+function renderPaceLine(
+  pace: ReturnType<typeof estimatePace>,
+  used: number,
+  text: Messages,
+  isLong: boolean
+): string {
+  if (used >= 100) {
+    return `<span class="gauge__pace gauge__pace--hot">${escapeHtml(text.limitExhausted)}</span>`;
+  }
+  if (pace.ratePerHour === null) {
+    return `<span class="gauge__pace gauge__pace--muted">${escapeHtml(text.paceCalculating)}</span>`;
+  }
+
+  const rate = isLong
+    ? text.paceRateDay.replace("{r}", formatRate(pace.ratePerHour * 24))
+    : text.paceRateHour.replace("{r}", formatRate(pace.ratePerHour));
+
+  if (pace.exhaustAt) {
+    const when = formatWhen(pace.exhaustAt, text.locale, isLong);
+    const before = pace.resetAt
+      ? ` · ${text.paceBeforeReset.replace("{diff}", formatDuration(pace.resetAt.getTime() - pace.exhaustAt.getTime(), text.locale))}`
+      : "";
+    return `<span class="gauge__pace gauge__pace--hot">${escapeHtml(text.paceRunOut.replace("{when}", when))}</span>
+      <span class="gauge__rate">${escapeHtml(rate)}${escapeHtml(before)}</span>`;
+  }
+
+  const projected = pace.projectedAtReset ?? used;
+  const tone = projected >= 85 ? "warn" : "ok";
+  return `<span class="gauge__pace gauge__pace--${tone}">${escapeHtml(text.paceSafe.replace("{p}", String(Math.round(projected))))}</span>
+    <span class="gauge__rate">${escapeHtml(rate)}</span>`;
+}
+
+function formatRate(value: number): string {
+  if (value >= 10) {
+    return Math.round(value).toString();
+  }
+  return value.toFixed(1).replace(/\.0$/, "");
+}
+
+function formatWhen(date: Date, locale: Locale, includeDate: boolean): string {
+  const intl = localeForIntl(locale);
+  const time = date.toLocaleTimeString(intl, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const sameDay = new Date().toDateString() === date.toDateString();
+  const absolute = includeDate && !sameDay
+    ? `${date.toLocaleDateString(intl, { month: "short", day: "numeric" })} ${time}`
+    : time;
+  return `${absolute} (${formatRelative(date, locale)})`;
+}
+
+function formatDuration(ms: number, locale: Locale): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  const unit = (value: number, kind: "day" | "hour" | "minute") => new Intl.NumberFormat(localeForIntl(locale), {
+    style: "unit",
+    unit: kind,
+    unitDisplay: "short"
+  }).format(value);
+  if (minutes >= 36 * 60) {
+    return unit(Math.round(minutes / 1440), "day");
+  }
+  if (minutes >= 60) {
+    return unit(Math.round(minutes / 60), "hour");
+  }
+  return unit(minutes, "minute");
 }
 
 function usageColor(percent: number): string {
@@ -902,7 +1155,7 @@ function formatTime(value: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatUpdatedAt(value: string, locale: "en" | "es"): string {
+function formatUpdatedAt(value: string, locale: Locale): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return "--:--";
@@ -951,7 +1204,12 @@ async function startResize(direction: ResizeDirection): Promise<void> {
 }
 
 
-function formatResetText(value: string, locale: "en" | "es", isWeekly: boolean): string {
+function formatResetText(value: string, locale: Locale, isWeekly: boolean): string {
+  const parsed = parseResetDate(value);
+  if (parsed) {
+    return formatParsedReset(parsed, locale, isWeekly);
+  }
+
   const normalized = sanitizeResetText(value);
 
   return (isWeekly
@@ -972,19 +1230,19 @@ function sanitizeResetText(value: string): string {
     .trim();
 }
 
-function formatDayReset(value: string, locale: "en" | "es"): string | null {
+function formatDayReset(value: string, locale: Locale): string | null {
   return formatTimeOnly(value, locale)
     ?? formatWithZone(value, locale, false)
     ?? extractTimeFromDateTime(value, locale);
 }
 
-function formatWeekReset(value: string, locale: "en" | "es"): string | null {
+function formatWeekReset(value: string, locale: Locale): string | null {
   return formatWithZone(value, locale, true)
     ?? formatTimeAndMonthDay(value, locale)
     ?? extractTimeAndDate(value, locale);
 }
 
-function formatWithZone(value: string, locale: "en" | "es", includeDate: boolean): string | null {
+function formatWithZone(value: string, locale: Locale, includeDate: boolean): string | null {
   const match = value.match(/^([A-Za-z]{3})\s*(\d{1,2}),?\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:\(([^)]+)\))?$/i)
     ?? value.match(/^(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:\(([^)]+)\))?$/i);
 
@@ -1014,7 +1272,7 @@ function formatWithZone(value: string, locale: "en" | "es", includeDate: boolean
   return formattedTime ?? value;
 }
 
-function formatTimeAndMonthDay(value: string, locale: "en" | "es"): string | null {
+function formatTimeAndMonthDay(value: string, locale: Locale): string | null {
   const cleaned = value.replace(/\s+on\s+/i, " ").replace(/\s*,\s*/g, " ").trim();
 
   const dayMonthMatch = cleaned.match(/^(\d{1,2}:\d{2})\s+(\d{1,2})\s+([A-Za-z]{3})$/i);
@@ -1032,13 +1290,13 @@ function formatTimeAndMonthDay(value: string, locale: "en" | "es"): string | nul
   return null;
 }
 
-function formatTimeAndDate(time: string, month: string, day: number, locale: "en" | "es", fallback: string): string {
+function formatTimeAndDate(time: string, month: string, day: number, locale: Locale, fallback: string): string {
   const formattedTime = formatClock(time, null, locale);
   const formattedDate = formatMonthDay(month, day, locale);
   return formattedTime && formattedDate ? `${formattedTime}, ${formattedDate}` : fallback;
 }
 
-function formatTimeOnly(value: string, locale: "en" | "es"): string | null {
+function formatTimeOnly(value: string, locale: Locale): string | null {
   const match = value.match(/^(\d{1,2}:\d{2})$/);
   if (!match) {
     return null;
@@ -1047,7 +1305,7 @@ function formatTimeOnly(value: string, locale: "en" | "es"): string | null {
   return formatClock(match[1], null, locale);
 }
 
-function extractTimeFromDateTime(value: string, locale: "en" | "es"): string | null {
+function extractTimeFromDateTime(value: string, locale: Locale): string | null {
   const match = value.match(/(\d{1,2}(?::\d{2})?)\s*(am|pm)?/i);
   if (!match) {
     return null;
@@ -1058,7 +1316,7 @@ function extractTimeFromDateTime(value: string, locale: "en" | "es"): string | n
   return formatClock(normalizedTime, meridiem ?? null, locale);
 }
 
-function extractTimeAndDate(value: string, locale: "en" | "es"): string | null {
+function extractTimeAndDate(value: string, locale: Locale): string | null {
   const timeMatch = value.match(/(\d{1,2}(?::\d{2})?)\s*(am|pm)?/i);
   const monthDayMatch = value.match(/([A-Za-z]{3})\s*(\d{1,2})/i)
     ?? value.match(/(\d{1,2})\s+([A-Za-z]{3})/i);
@@ -1088,7 +1346,7 @@ function extractTimeAndDate(value: string, locale: "en" | "es"): string | null {
   return formattedDate ? `${formattedTime}, ${formattedDate}` : null;
 }
 
-function formatClock(time: string, meridiem: string | null, locale: "en" | "es"): string | null {
+function formatClock(time: string, meridiem: string | null, locale: Locale): string | null {
   const match = time.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) {
     return null;
@@ -1118,7 +1376,7 @@ function formatClock(time: string, meridiem: string | null, locale: "en" | "es")
   }).format(date);
 }
 
-function formatMonthDay(month: string, day: number, locale: "en" | "es"): string | null {
+function formatMonthDay(month: string, day: number, locale: Locale): string | null {
   const monthIndex = monthToIndex(month);
   if (monthIndex === null || !Number.isFinite(day)) {
     return null;
@@ -1138,6 +1396,90 @@ function monthToIndex(month: string): number | null {
   return index === -1 ? null : index;
 }
 
-function localeForIntl(locale: "en" | "es"): string {
+function localeForIntl(locale: Locale): string {
+  if (locale === "ko") {
+    return "ko-KR";
+  }
   return locale === "es" ? "es-ES" : "en-US";
+}
+
+// Turns CLI reset strings ("5:14 PM on 12 Dec", "Dec 12, 5pm (Asia/Seoul)",
+// "17:30") into a local Date. Returns null when the format is unknown.
+export function parseResetDate(value: string, now = new Date()): Date | null {
+  const text = value.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, " ").trim();
+  let hour: number | null = null;
+  let minute = 0;
+  let meridiem: string | undefined;
+  let month: number | null = null;
+  let day: number | null = null;
+
+  const timeThenDay = text.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:on\s+)?(\d{1,2})\s+([A-Za-z]{3})/i);
+  const dayThenTime = text.match(/([A-Za-z]{3})\s*(\d{1,2}),?\s*(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  const timeOnly = text.match(/^(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+
+  if (timeThenDay && monthToIndex(timeThenDay[5]) !== null) {
+    hour = Number(timeThenDay[1]);
+    minute = Number(timeThenDay[2] ?? 0);
+    meridiem = timeThenDay[3];
+    day = Number(timeThenDay[4]);
+    month = monthToIndex(timeThenDay[5]);
+  } else if (dayThenTime && monthToIndex(dayThenTime[1]) !== null) {
+    month = monthToIndex(dayThenTime[1]);
+    day = Number(dayThenTime[2]);
+    hour = Number(dayThenTime[3]);
+    minute = Number(dayThenTime[4] ?? 0);
+    meridiem = dayThenTime[5];
+  } else if (timeOnly && (timeOnly[2] !== undefined || timeOnly[3] !== undefined)) {
+    hour = Number(timeOnly[1]);
+    minute = Number(timeOnly[2] ?? 0);
+    meridiem = timeOnly[3];
+  } else {
+    return null;
+  }
+
+  if (meridiem) {
+    const lower = meridiem.toLowerCase();
+    if (lower === "pm" && hour < 12) hour += 12;
+    if (lower === "am" && hour === 12) hour = 0;
+  }
+  if (hour > 23 || minute > 59) {
+    return null;
+  }
+
+  if (month === null || day === null) {
+    const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+    if (candidate.getTime() < now.getTime() - 60_000) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    return candidate;
+  }
+
+  const candidate = new Date(now.getFullYear(), month, day, hour, minute);
+  // A reset is always in the future; "8 Jan" seen in December means next year.
+  if (candidate.getTime() < now.getTime() - 24 * 3_600_000) {
+    candidate.setFullYear(candidate.getFullYear() + 1);
+  }
+  return candidate;
+}
+
+function formatRelative(target: Date, locale: Locale, now = new Date()): string {
+  const diffMinutes = Math.round((target.getTime() - now.getTime()) / 60_000);
+  const formatter = new Intl.RelativeTimeFormat(localeForIntl(locale), { numeric: "auto" });
+  if (Math.abs(diffMinutes) < 60) {
+    return formatter.format(Math.max(diffMinutes, 0), "minute");
+  }
+  const diffHours = Math.round(diffMinutes / 60);
+  if (Math.abs(diffHours) < 36) {
+    return formatter.format(diffHours, "hour");
+  }
+  return formatter.format(Math.round(diffHours / 24), "day");
+}
+
+function formatParsedReset(date: Date, locale: Locale, isLong: boolean): string {
+  const intl = localeForIntl(locale);
+  const time = date.toLocaleTimeString(intl, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const absolute = isLong
+    ? `${date.toLocaleDateString(intl, { month: "short", day: "numeric" })} ${time}`
+    : time;
+  return `${absolute} · ${formatRelative(date, locale)}`;
 }

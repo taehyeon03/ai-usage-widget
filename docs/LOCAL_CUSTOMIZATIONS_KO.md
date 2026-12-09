@@ -38,6 +38,34 @@
 - 어떤 계정의 `/status`가 주간 한도만 반환하면 앱도 5시간 값을 만들어 내지 않고 5시간 항목을 사용 불가로 표시한다.
 - 2026-09-18 확인 당시 계정 2의 CLI는 Plus 계정으로 인식되었지만 주간 한도만 반환했다. 이는 위젯 파싱 오류가 아니라 계정별 서버 응답 차이였다.
 
+## 2026-12-09: 계정 재설정, 자동 실행 토글, UI 개선
+
+### 증상
+
+- Codex 두 계정과 Claude 모두 "/status unavailable", "prompt not ready" 등으로 사용량이 표시되지 않았다.
+- 계정 행이 "Codex 계정 1/2"로만 표시되어 어떤 계정인지 알 수 없었다.
+- 시작 프로그램 등록은 `~/.config/autostart` 파일을 직접 고쳐야만 바꿀 수 있었다.
+
+### 원인
+
+- Codex CLI 0.166부터 시작 화면에 `model:`/`directory:` 줄이 사라져 준비 감지가 실패했고 `/status`를 보내지 못했다. 또 `/status` 입력 시 슬래시 명령 팝업이 떠서 Enter를 따로 보내야 한다.
+- Free 계정은 5시간/주간 대신 `Monthly limit`만 반환한다.
+- Claude CLI는 로그아웃 상태(`~/.claude/.credentials.json`의 토큰이 비어 있음)였다. 이때 TUI가 "API Usage Billing"으로 뜨고 `/usage`가 동작하지 않는다.
+
+### 해결
+
+- `backend/accounts.js`: `~/.codex`, `~/.codex-*` 폴더의 `auth.json`(id_token 클레임)에서 이메일/요금제를 읽고 같은 ChatGPT 계정은 하나로 합친다. 이름 붙은 폴더가 기본 `~/.codex`보다 우선한다. 토큰 값은 읽어서 내보내지 않는다.
+- 현재 감지 결과: `codex-account1` = Pro, `codex-account2` = Free, `~/.codex`는 account1과 같은 계정이라 제외, Claude = Pro(로그아웃 상태).
+- Codex 준비 감지에 새 화면(`› Ask Codex`, `for agents`)을 추가하고 `/status`와 Enter를 나눠 보낸다. 디버그 로그는 계정별(`/tmp/ai-usage-widget/<provider>-debug.log`)로 남긴다.
+- `Monthly limit` 파싱 추가.
+- Claude는 토큰이 비어 있으면 CLI를 띄우지 않고 바로 "로그인 필요"와 `claude auth login` 명령을 보여준다.
+- 위젯을 AI 에이전트 세션 안에서 실행해도 자식 CLI가 API 과금 모드로 뜨지 않도록 `CLAUDE_CODE_*`, `ANTHROPIC_*` 등 상속 환경변수를 제거한다.
+- Tauri 명령 `get_autostart`/`set_autostart` 추가. Linux는 `~/.config/autostart/ai-usage-widget.desktop`의 `Hidden`/`X-GNOME-Autostart-enabled`를 바꾼다(Windows: HKCU Run, macOS: LaunchAgent).
+- UI: 한국어 추가, 카드에 요금제 배지와 이메일 표시, 5시간 한도가 없는 계정은 해당 줄 숨김, 초기화 시각을 "12월 12일 17:14 · 3일 후" 형식으로 표시, 설정 창을 섹션(일반/화면/표시할 계정)으로 정리하고 자동 실행 스위치 추가, 설정 저장 시 불필요한 전체 재조회 제거, 새로고침 중에도 열린 설정 창 유지.
+- 계기판 게이지: 한도마다 240° 다이얼(초록/노랑/빨강 구간, 바늘, 점선 = 균등 사용 기준선)로 표시한다.
+- 소진 예측(`src/pace.ts`): 새로고침마다 사용률을 localStorage에 기록하고, 최근 1시간(5시간 한도) 또는 12시간(주간/월간)의 증가 속도로 "이 속도면 언제 소진"을 계산한다. 기록이 부족하면 창 시작 이후 평균 속도를 쓴다. 초기화 전에 소진되면 빨간 경고, 아니면 초기화 시점 예상 사용률을 보여준다.
+- Codex Free 계정(`codex-account2`)은 설정의 "표시할 계정"에서 숨김 처리했다. 로그인 폴더 `~/.codex-account2`는 그대로 있다.
+
 ## 검증
 
 ```bash
@@ -48,7 +76,7 @@ npm run tauri:build -- --bundles deb
 
 검증 결과:
 
-- Node 테스트 41개 통과
+- Node 테스트 47개 통과 (2026-12-09 기준)
 - TypeScript 컴파일 통과
 - Vite 프로덕션 빌드 통과
 - Ubuntu amd64 `.deb` 생성 성공

@@ -2,6 +2,11 @@ import type { Locale } from "./i18n";
 
 export type ProviderName = string;
 
+export type AutostartStatus = {
+  supported: boolean;
+  enabled: boolean;
+};
+
 export type AppMetadata = {
   author: string;
   version: string;
@@ -19,12 +24,21 @@ export type ProviderUsage = {
   status?: string;
   stale?: boolean;
   refreshing?: boolean;
+  account?: {
+    email?: string | null;
+    plan?: string | null;
+  };
+  login_command?: string;
   usage: {
     primary?: {
       percent_left: number;
       reset: string;
     };
     weekly?: {
+      percent_left: number;
+      reset: string;
+    };
+    monthly?: {
       percent_left: number;
       reset: string;
     };
