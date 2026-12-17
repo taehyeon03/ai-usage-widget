@@ -153,6 +153,13 @@ test("parses claude usage from noisy ubuntu tty output", () => {
   assert.equal(usage.weekly.reset, "Apr29,12am(Europe/Madrid)");
 });
 
+test("drops the usage breakdown text that follows the claude weekly reset", () => {
+  const usage = parseClaudeUsage("Current session 5% used Resets 11:20pm (Asia/Seoul) Current week (all models) 68% used Resets Dec 18, 6am (Asia/Seoul) What's contributing to your usage? Approximate · sessions on this computer only ✽Scanninglocalsessions…");
+
+  assert.equal(usage.primary.reset, "11:20pm (Asia/Seoul)");
+  assert.equal(usage.weekly.reset, "Dec 18, 6am (Asia/Seoul)");
+});
+
 test("parses claude usage with non-zero usage", () => {
   const usage = parseClaudeUsage("Current session 15% used Resets 4:30pm Current week 40% used Resets May 1, 12am");
 

@@ -224,7 +224,9 @@ function cleanClaudeReset(value) {
   }
 
   return value
-    .replace(/\s*(?:Current\s+(?:session|week)|Curr\w*(?:session|week)|Refreshing|Esc\s*to\s*cancel|Esctocancel).*$/i, "")
+    .replace(/\s*(?:Current\s+(?:session|week)|Curr\w*(?:session|week)|Refreshing|Esc\s*to\s*cancel|Esctocancel|What\S*\s*contributing|Approximate|Scanning).*$/i, "")
+    // Anything after the "(Time/Zone)" suffix is other TUI text.
+    .replace(/^([^()]*\([^)]*\)).*$/, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }

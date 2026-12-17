@@ -87,7 +87,21 @@ export function renderSnapshot(
 
   shell.appendChild(body);
   appendFooter(shell, isRefreshing ? text.refreshing : `${text.updated} ${formatUpdatedAt(snapshot.updated_at, text.locale)}`, isRefreshing);
+  shell.dataset.providers = snapshot.providers.map((provider) => provider.provider).join("|");
   root.appendChild(shell);
+}
+
+// Provider list the current DOM was built for; lets a refresh update cards in
+// place instead of rebuilding the whole widget.
+export function renderedProviderKey(root: HTMLElement): string | null {
+  return root.querySelector<HTMLElement>(".widget")?.dataset.providers ?? null;
+}
+
+// Subtle per-card "being read" marker; the data itself stays as it was.
+export function markProvidersRefreshing(root: HTMLElement, providers: string[]): void {
+  root.querySelectorAll<HTMLElement>(".provider[data-provider]").forEach((card) => {
+    card.classList.toggle("provider--refreshing", providers.includes(card.dataset.provider ?? ""));
+  });
 }
 
 export function updateProviderPanel(
@@ -717,7 +731,8 @@ function renderProvider(provider: ProviderUsage, text: Messages, viewMode: ViewM
   }
 
   const isGemini = provider.provider === "gemini";
-  const dim = Boolean(provider.stale || provider.refreshing);
+  // Keep colours while a refresh runs; only data we failed to read is greyed.
+  const dim = Boolean(provider.stale);
   const gauges: string[] = [];
   const limits: Array<{ key: LimitKey; label: string; long: boolean }> = [
     { key: "primary", label: isGemini ? "24h" : text.limit5h, long: false },

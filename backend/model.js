@@ -1,6 +1,7 @@
 import { readConfig } from "./config.js";
 import { detectProviders } from "./detector.js";
 import { findCodexAccount } from "./accounts.js";
+import { getProviderActivity } from "./activity.js";
 
 const loadCodexAdapter = () => import("./adapters/codex.js").then((module) => module.getCodexUsage);
 const ADAPTERS = {
@@ -11,6 +12,16 @@ const ADAPTERS = {
 
 export async function getDetectedProviders() {
   return detectProviders();
+}
+
+// One cheap call per refresh tick: which providers exist, and when each was
+// last used locally. The UI uses it to decide which CLIs are worth querying.
+export async function pollProviders() {
+  const providers = await detectProviders();
+  return {
+    providers,
+    activity: getProviderActivity(providers, { cliCwd: getCliCwd() })
+  };
 }
 
 export function getRefreshIntervalSec(projectRoot = process.cwd()) {

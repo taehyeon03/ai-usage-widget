@@ -66,6 +66,28 @@
 - 소진 예측(`src/pace.ts`): 새로고침마다 사용률을 localStorage에 기록하고, 최근 1시간(5시간 한도) 또는 12시간(주간/월간)의 증가 속도로 "이 속도면 언제 소진"을 계산한다. 기록이 부족하면 창 시작 이후 평균 속도를 쓴다. 초기화 전에 소진되면 빨간 경고, 아니면 초기화 시점 예상 사용률을 보여준다.
 - Codex Free 계정(`codex-account2`)은 설정의 "표시할 계정"에서 숨김 처리했다. 로그인 폴더 `~/.codex-account2`는 그대로 있다.
 
+## 2026-12-17: 경량화, 부드러운 새로고침
+
+### 증상
+
+- 2분마다 Codex(약 6초)와 Claude(약 3초, CPU 5초, 메모리 약 390MB)를 통째로 띄웠다. 쓰지 않는 동안에도 같았다.
+- 새로고침 동안 게이지가 회색으로 바뀌어 2분마다 깜빡였다.
+- `window-debug.log`가 창 크기 측정마다 기록되어 8MB까지 커졌다.
+- Claude `/usage` 조회가 `~/.claude/history.jsonl`에 `/usage` 줄을 계속 쌓았다.
+- Claude 주간 리셋 문자열 뒤에 `What's contributing to your usage?` 같은 TUI 텍스트가 붙었다.
+
+### 해결
+
+- `backend/activity.js`: 세션 기록 파일의 수정 시각만 읽어 provider별 마지막 로컬 사용 시각을 계산한다.
+  - Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/*.jsonl` (오늘, 어제)
+  - Claude: `~/.claude/projects/*/*.jsonl` (위젯 자체 작업 폴더 제외)
+- 새 백엔드 명령 `poll`(약 0.1초)이 감지와 활동 시각을 한 번에 돌려준다. Rust 명령은 `poll_providers`.
+- CLI는 다음 경우에만 실행한다: 강제 새로고침, 이전 데이터 없음/실패, 마지막 조회 뒤 로컬 활동, 리셋 시각 지남, 마지막 조회 후 10분 경과(다른 기기 사용분 반영).
+- 창을 다시 클릭하면 마지막 확인이 1분 넘었을 때 바로 확인한다.
+- 새로고침은 카드를 제자리에서 갱신한다. 게이지 색은 유지하고 조회 중인 카드의 점만 깜빡인다.
+- 디버그 로그는 `localStorage["monitorai:debug"] = "1"`일 때만 쓰고, 1MB가 넘으면 새로 시작한다.
+- 프런트 번들 압축(JS 157KB → 66KB), sourcemap 제거, 쓰지 않던 `src/scheduler.ts` 삭제.
+
 ## 검증
 
 ```bash

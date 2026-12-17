@@ -2,9 +2,9 @@ import "./styles.css";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { detectLocale, getMessages } from "./i18n";
-import { renderError, renderLoading, renderSnapshot, renderTransparencyProbe, setAutostartState, setRefreshingState, updateProviderPanel } from "./renderer";
+import { markProvidersRefreshing, parseResetDate, renderError, renderLoading, renderSnapshot, renderTransparencyProbe, renderedProviderKey, setAutostartState, setRefreshingState, updateProviderPanel } from "./renderer";
 import { recordUsageSample } from "./pace";
-import { appendWindowDebugLog, getAutostart, getDetectedProviders, getProviderUsage, loadAppConfig, saveAppConfig, loadWindowState, saveWindowState, setTraySeverity } from "./tauri";
+import { appendWindowDebugLog, getAutostart, getProviderUsage, loadAppConfig, pollProviders, saveAppConfig, loadWindowState, saveWindowState, setTraySeverity } from "./tauri";
 import type { AppConfig, AppMetadata, ProviderUsage, UsageSnapshot } from "./types";
 
 const SNAPSHOT_CACHE_KEY = "monitorai:last-snapshot";
@@ -55,9 +55,19 @@ let suppressWindowStatePersistence = 0;
 let debugSequence = 0;
 let zoomPendingSync = 1.0;
 
-const sessionBaselines = new Map<string, { primary?: number; weekly?: number }>();
 const soundAlertState = new Set<string>();
 let audioContext: AudioContext | null = null;
+
+// Without local activity a CLI is still re-read this often, so usage from
+// other devices (web, phone) shows up eventually.
+const IDLE_REQUERY_MS = 10 * 60_000;
+// Coming back to the widget re-checks if the last check is older than this.
+const FOCUS_RECHECK_MS = 60_000;
+const DEBUG_LOG_ENABLED = window.localStorage.getItem("monitorai:debug") === "1";
+
+// When each provider's CLI was last read, and the local activity seen then.
+const lastQueries = new Map<string, { at: number; activity: number | null }>();
+let lastPollAt = 0;
 
 const MIN_WINDOW_WIDTH = 224;
 const MIN_WINDOW_HEIGHT = 132;
@@ -129,6 +139,11 @@ async function startApp(): Promise<void> {
   setupWindowStatePersistence();
   void applyWindowVisualMode();
   void refreshAllProviders();
+  window.addEventListener("focus", () => {
+    if (!refreshInFlight && Date.now() - lastPollAt > FOCUS_RECHECK_MS) {
+      void refreshAllProviders();
+    }
+  });
   window.addEventListener("beforeunload", () => {
     stopRefreshTimer();
     void persistWindowStateFromWindow();
@@ -136,7 +151,7 @@ async function startApp(): Promise<void> {
 }
 
 function refreshNow(): void {
-  void refreshAllProviders();
+  void refreshAllProviders(true);
 }
 
 async function onConfigSave(newConfig: AppConfig): Promise<void> {
@@ -167,7 +182,7 @@ async function onConfigSave(newConfig: AppConfig): Promise<void> {
       return visible && previousConfig.provider_visibility?.[provider] === false;
     });
     if (newlyVisible) {
-      void refreshAllProviders();
+      void refreshAllProviders(true);
     } else if (intervalChanged && !refreshInFlight) {
       scheduleNextRefresh(appConfig.refresh_interval_min * 60);
     }
@@ -577,7 +592,9 @@ function playChime(context: AudioContext, start: number, frequency: number, volu
   oscillator.stop(start + 0.45);
 }
 
-async function refreshAllProviders(): Promise<void> {
+// force: read every visible CLI (refresh button, newly shown provider).
+// Otherwise only CLIs that may have new numbers are spawned; see shouldQueryProvider.
+async function refreshAllProviders(force = false): Promise<void> {
   if (refreshInFlight) {
     return;
   }
@@ -586,7 +603,10 @@ async function refreshAllProviders(): Promise<void> {
   stopRefreshTimer();
 
   try {
-    const detectedProviders = await getDetectedProviders();
+    const poll = await pollProviders();
+    const detectedProviders = poll.providers;
+    const pollTime = Date.now();
+    lastPollAt = pollTime;
     appConfig = {
       ...appConfig,
       provider_visibility: normalizeProviderVisibility(appConfig.provider_visibility, detectedProviders)
@@ -607,36 +627,50 @@ async function refreshAllProviders(): Promise<void> {
 
     const previousSnapshot = latestSnapshot;
     const previousByProvider = new Map((previousSnapshot?.providers ?? []).map((provider) => [provider.provider, provider]));
+    const toQuery = detectedProviders.filter((providerName) => {
+      return isProviderVisible(providerName, appConfig.provider_visibility)
+        && (force || shouldQueryProvider(providerName, previousByProvider.get(providerName), poll.activity[providerName], pollTime));
+    });
+
     latestSnapshot = {
       providers: detectedProviders.map((providerName) => {
         const previous = previousByProvider.get(providerName);
+        const refreshing = toQuery.includes(providerName);
         if (previous) {
-          return {
-            ...previous,
-            stale: false,
-            refreshing: true
-          };
+          return { ...previous, refreshing };
         }
 
         return {
           provider: providerName,
           available: false,
-          refreshing: true,
+          refreshing,
           usage: null,
-          status: text.refreshingProviders
+          status: refreshing ? text.refreshingProviders : text.usingCachedData
         } satisfies ProviderUsage;
       }),
       refresh_interval_sec: appConfig.refresh_interval_min * 60,
-      updated_at: new Date().toISOString()
+      updated_at: previousSnapshot?.updated_at ?? new Date().toISOString()
     };
 
-    const popoverOpen = Boolean(appRoot.querySelector(".window-config-popover:not([hidden]), .window-info-popover:not([hidden])"));
-    const sameProviders = (previousSnapshot?.providers.map((provider) => provider.provider).join("|") ?? "") === detectedProviders.join("|");
-    if (popoverOpen && sameProviders) {
-      // Don't rebuild the DOM under an open settings/info popover.
-      setRefreshingState(appRoot, text, true);
+    // Same providers as on screen: update cards in place, so the widget never
+    // blinks and an open settings popover stays put.
+    if (renderedProviderKey(appRoot) === detectedProviders.join("|")) {
+      setRefreshingState(appRoot, text, toQuery.length > 0);
+      markProvidersRefreshing(appRoot, toQuery);
+      // Re-render idle cards so "in 3h" style texts stay current.
+      latestSnapshot.providers
+        .filter((provider) => !provider.refreshing)
+        .forEach((provider) => updateProviderPanel(
+          appRoot,
+          provider,
+          text,
+          latestSnapshot?.updated_at ?? "",
+          toQuery.length > 0,
+          appConfig.view_mode,
+          isProviderVisible(provider.provider, appConfig.provider_visibility)
+        ));
     } else {
-      renderSnapshot(appRoot, latestSnapshot, text, appMetadata, refreshNow, onConfigSave, appConfig, true, previousSnapshot);
+      renderSnapshot(appRoot, latestSnapshot, text, appMetadata, refreshNow, onConfigSave, appConfig, toQuery.length > 0, previousSnapshot);
     }
     updateTraySeverity(latestSnapshot);
     queueWindowSync();
@@ -658,62 +692,17 @@ async function refreshAllProviders(): Promise<void> {
         });
       }
 
-      // Gestionar baseline de la sesion
-      if (nextProvider.usage && !nextProvider.stale) {
-        const currentPrimaryUsed = nextProvider.usage.primary
-          ? 100 - nextProvider.usage.primary.percent_left
-          : undefined;
-        const currentWeeklyUsed = nextProvider.usage.weekly ? (100 - nextProvider.usage.weekly.percent_left) : undefined;
-        
-        const baseline = sessionBaselines.get(providerName);
-        if (!baseline) {
-          // Primera lectura valida de la sesion: establecer baseline
-          sessionBaselines.set(providerName, {
-            primary: currentPrimaryUsed,
-            weekly: currentWeeklyUsed
-          });
-        } else {
-          // Si el uso ha bajado drasticamente (reinicio de cuota), actualizamos baseline
-          if (currentPrimaryUsed !== undefined && baseline.primary !== undefined && currentPrimaryUsed < baseline.primary) {
-            baseline.primary = currentPrimaryUsed;
-          }
-          if (currentWeeklyUsed !== undefined && baseline.weekly !== undefined && currentWeeklyUsed < baseline.weekly) {
-            baseline.weekly = currentWeeklyUsed;
-          }
-        }
-      }
-
       latestSnapshot = {
         ...latestSnapshot,
         updated_at: new Date().toISOString(),
         providers: latestSnapshot.providers.map((provider) => {
-          if (provider.provider !== providerName) {
-            return provider;
-          }
-
-          return nextProvider;
+          return provider.provider === providerName ? nextProvider : provider;
         })
       };
 
       persistSnapshot(latestSnapshot);
       updateTraySeverity(latestSnapshot);
       const stillRefreshing = hasPendingRefreshingProviders(latestSnapshot.providers);
-      
-      // Preparar el snapshot previo virtual basado en el baseline para el calculo del delta
-      const baseline = sessionBaselines.get(providerName);
-      const virtualPrevious: ProviderUsage | undefined = baseline && nextProvider.usage ? {
-        ...nextProvider,
-        usage: {
-          ...nextProvider.usage,
-          primary: nextProvider.usage.primary && baseline.primary !== undefined
-            ? { ...nextProvider.usage.primary, percent_left: 100 - baseline.primary }
-            : nextProvider.usage.primary,
-          weekly: nextProvider.usage.weekly && baseline.weekly !== undefined ? { 
-            ...nextProvider.usage.weekly, 
-            percent_left: 100 - baseline.weekly 
-          } : nextProvider.usage.weekly
-        }
-      } : undefined;
 
       updateProviderPanel(
         appRoot,
@@ -722,30 +711,15 @@ async function refreshAllProviders(): Promise<void> {
         latestSnapshot.updated_at,
         stillRefreshing,
         appConfig.view_mode,
-        isProviderVisible(nextProvider.provider, appConfig.provider_visibility),
-        virtualPrevious
+        isProviderVisible(nextProvider.provider, appConfig.provider_visibility)
       );
       setRefreshingState(appRoot, text, stillRefreshing);
       queueWindowSync();
     };
 
-    await Promise.allSettled(detectedProviders.map(async (providerName) => {
+    await Promise.allSettled(toQuery.map(async (providerName) => {
       const previous = previousByProvider.get(providerName);
-      
-      if (!isProviderVisible(providerName, appConfig.provider_visibility)) {
-        updateProviderResult(providerName, {
-          ...(previous || {
-            provider: providerName,
-            available: false,
-            refreshing: false,
-            usage: null,
-            status: text.usingCachedData
-          }),
-          refreshing: false
-        });
-        return;
-      }
-
+      const queryStartedAt = Date.now();
       const providerResult = await getProviderUsage(providerName).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -757,6 +731,7 @@ async function refreshAllProviders(): Promise<void> {
         } as ProviderUsage;
       });
 
+      lastQueries.set(providerName, { at: queryStartedAt, activity: poll.activity[providerName] ?? null });
       const merged = mergeProviderWithPrevious(providerResult, previous, text.usingCachedData);
       updateProviderResult(providerName, {
         ...merged,
@@ -790,6 +765,32 @@ async function refreshAllProviders(): Promise<void> {
   } finally {
     refreshInFlight = false;
   }
+}
+
+// Spawning a CLI costs seconds of CPU and hundreds of MB, so skip it when the
+// numbers cannot have moved: no local session activity, no reset passed, and
+// the last read is recent.
+function shouldQueryProvider(
+  providerName: string,
+  previous: ProviderUsage | undefined,
+  activity: number | null | undefined,
+  now: number
+): boolean {
+  const last = lastQueries.get(providerName);
+  if (!previous?.usage || previous.stale || !last || activity == null || last.activity == null) {
+    return true;
+  }
+
+  if (activity > last.activity || now - last.at >= IDLE_REQUERY_MS) {
+    return true;
+  }
+
+  const lastReadAt = new Date(last.at);
+  return (["primary", "weekly", "monthly"] as const).some((key) => {
+    const limit = previous.usage?.[key];
+    const resetAt = limit ? parseResetDate(limit.reset, lastReadAt) : null;
+    return resetAt !== null && resetAt.getTime() <= now;
+  });
 }
 
 function scheduleNextRefresh(refreshIntervalSec: number): void {
@@ -937,6 +938,9 @@ function endSuppressWindowStatePersistenceSoon(): void {
 }
 
 async function logWindowDebug(event: string, payload: Record<string, unknown>): Promise<void> {
+  if (!DEBUG_LOG_ENABLED) {
+    return;
+  }
   const timestamp = new Date().toISOString();
   debugSequence += 1;
   try {

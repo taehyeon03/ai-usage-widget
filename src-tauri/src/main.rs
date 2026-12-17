@@ -118,6 +118,15 @@ async fn get_detected_providers(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
+async fn poll_providers(app: AppHandle) -> Result<serde_json::Value, String> {
+    let project_root = project_root()?;
+    let backend = resolve_backend(&app, &project_root)?;
+    tauri::async_runtime::spawn_blocking(move || run_backend_json_command(backend, "poll", None))
+        .await
+        .map_err(|error| format!("Unable to join poll task: {error}"))?
+}
+
+#[tauri::command]
 async fn get_provider_usage(app: AppHandle, provider: String) -> Result<serde_json::Value, String> {
     let project_root = project_root()?;
     let backend = resolve_backend(&app, &project_root)?;
@@ -153,9 +162,15 @@ fn append_window_debug_log(app: AppHandle, message: String) -> Result<(), String
             .map_err(|error| format!("Unable to create debug log directory: {error}"))?;
     }
 
+    // Keep the debug log small: start over once it passes 1 MB.
+    let too_big = fs::metadata(&log_path)
+        .map(|meta| meta.len() > 1024 * 1024)
+        .unwrap_or(false);
     let mut file = fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        .append(!too_big)
+        .write(true)
+        .truncate(too_big)
         .open(&log_path)
         .map_err(|error| format!("Unable to open debug log: {error}"))?;
 
@@ -1387,6 +1402,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_usage_snapshot,
             get_detected_providers,
+            poll_providers,
             get_provider_usage,
             get_refresh_interval,
             load_window_state,

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, AutostartStatus, ProviderUsage, UsageSnapshot } from "./types";
+import type { AppConfig, AutostartStatus, ProviderUsage } from "./types";
 
 const SNAPSHOT_TIMEOUT_MS = 45_000;
 
@@ -11,20 +11,18 @@ export type StoredWindowState = {
   zoom?: number;
 };
 
-export async function getUsageSnapshot(): Promise<UsageSnapshot> {
-  return withTimeout(invoke<UsageSnapshot>("get_usage_snapshot"), SNAPSHOT_TIMEOUT_MS);
-}
+export type ProviderPoll = {
+  providers: string[];
+  // Newest local session activity per provider (ms), null when unknown.
+  activity: Record<string, number | null>;
+};
 
-export async function getDetectedProviders(): Promise<string[]> {
-  return withTimeout(invoke<string[]>("get_detected_providers"), SNAPSHOT_TIMEOUT_MS);
+export async function pollProviders(): Promise<ProviderPoll> {
+  return withTimeout(invoke<ProviderPoll>("poll_providers"), SNAPSHOT_TIMEOUT_MS);
 }
 
 export async function getProviderUsage(provider: string): Promise<ProviderUsage> {
   return withTimeout(invoke<ProviderUsage>("get_provider_usage", { provider }), SNAPSHOT_TIMEOUT_MS);
-}
-
-export async function getRefreshInterval(): Promise<number> {
-  return withTimeout(invoke<number>("get_refresh_interval"), SNAPSHOT_TIMEOUT_MS);
 }
 
 export async function loadWindowState(): Promise<StoredWindowState | null> {

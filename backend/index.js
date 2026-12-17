@@ -6,7 +6,7 @@ const command = process.argv[2] ?? "snapshot";
 const projectRoot = process.argv[3] ?? process.cwd();
 const provider = process.argv[4] ?? "";
 
-if (!["snapshot", "detect", "provider", "refresh-interval"].includes(command)) {
+if (!["snapshot", "detect", "poll", "provider", "refresh-interval"].includes(command)) {
   console.error(`Unknown command: ${command}`);
   process.exitCode = 1;
 } else {
@@ -15,13 +15,16 @@ if (!["snapshot", "detect", "provider", "refresh-interval"].includes(command)) {
       getDetectedProviders,
       getProviderUsage,
       getRefreshIntervalSec,
-      getUsageSnapshot
+      getUsageSnapshot,
+      pollProviders
     } = await import("./model.js");
     let payload;
     if (command === "snapshot") {
       payload = await getUsageSnapshot(projectRoot);
     } else if (command === "detect") {
       payload = await getDetectedProviders();
+    } else if (command === "poll") {
+      payload = await pollProviders();
     } else if (command === "provider") {
       payload = await getProviderUsage(provider);
     } else {
